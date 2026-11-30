@@ -10,7 +10,7 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
+/lib/
 lib64/
 parts/
 sdist/
@@ -115,5 +115,5 @@ dmypy.json
 api/logs/
 data/
 
-# Claude Code
+# Local tool settings
 .claude/

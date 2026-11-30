@@ -44,7 +44,6 @@ Security teams spend **hours** manually reading threat reports, extracting indic
 | **IoC Extraction** | IPs, domains, URLs, hashes, registry keys, mutexes |
 | **TTP Mapping** | Automated MITRE ATT&CK technique identification |
 | **Sigma Rules** | Production-ready detection rules (AI-generated + IoC-based) |
-| **YARA Rules** | Pattern-based malware detection signatures |
 | **SIEM Queries** | Ready-to-deploy queries for Splunk, QRadar, Elastic, Sentinel |
 | **Hunting Queries** | Proactive threat hunting queries per SIEM platform |
 | **Atomic Tests** | Red Team test scenarios mapped to detections |
@@ -64,7 +63,7 @@ Switch between AI providers on the fly — no vendor lock-in:
 | **Google** | Gemini 2.5 Pro, Gemini 2.5 Flash, Gemini 2.0 Flash |
 
 ### Global Sigma Match Engine
-Cross-reference analysis results against **2,750+ community Sigma rules** from the official SigmaHQ repository. Automatically surface existing detections that match the threat — before you write a single rule.
+Every drafted rule is compared with **3,700+ community Sigma rules** from the official SigmaHQ repository by its detection logic. You see which community rule already covers it, why it matched, and what it would add (false-positive filters, missed values). Techniques with no draft get community rules you can deploy as-is.
 
 ### Atomic Red Team Integration
 Generate executable test scenarios aligned with your Sigma rules. Validate that your detections actually fire against simulated attack techniques.
@@ -90,7 +89,6 @@ PERSEPTOR v2.0
 │   ├── pages/
 │   │   ├── Dashboard                # URL/PDF input → full analysis pipeline
 │   │   ├── Reports                  # Historical analysis results
-│   │   ├── CreatedRules             # Generated Sigma/YARA rules library
 │   │   ├── QA                       # Quality scoring dashboard
 │   │   ├── Settings                 # Provider/model/API key configuration
 │   │   └── AboutPerseptor           # Platform info
@@ -108,9 +106,8 @@ PERSEPTOR v2.0
 │   ├── ai_engine.py                 # Multi-provider AI orchestration
 │   ├── content_fetcher.py           # URL fetch, OCR, Playwright rendering
 │   ├── sigma_generator.py           # Sigma rule generation engine
-│   ├── yara_generator.py            # YARA rule generation engine
 │   ├── siem_query_generator.py      # Splunk/QRadar/Elastic/Sentinel query builder
-│   ├── sigma_matcher.py             # Global Sigma Match (2,750+ rules)
+│   ├── sigma_matcher.py             # SigmaHQ match engine (3,700+ rules)
 │   ├── quality_analyzer.py          # QA scoring and validation framework
 │   ├── pdf_reporter.py              # PDF report generation
 │   ├── mitre_mapping.py             # MITRE ATT&CK technique mapper
@@ -134,7 +131,7 @@ PERSEPTOR v2.0
 │       ├── templates.py             # Structured prompt templates
 │       └── few_shot.py              # Few-shot learning examples
 │
-├── Global_Sigma_Rules/              # 2,750+ community Sigma rules (SigmaHQ)
+├── Global_Sigma_Rules/              # SigmaHQ corpus (scripts/update_sigma_rules.py)
 │
 └── docker/                          # Container orchestration
     ├── docker-compose.yml
@@ -169,14 +166,13 @@ PERSEPTOR v2.0
 ┌─────────────────────────────┐
 │  3. DETECTION GENERATION    │  IoC-based + behavior-based rules
 │     Sigma rules (YAML)      │  Per-IoC and per-TTP generation
-│     YARA rules              │  Pattern matching signatures
 │     SIEM queries            │  Splunk │ QRadar │ Elastic │ Sentinel
 │     Hunting queries         │  Proactive threat hunting
 └─────────────┬───────────────┘
               │
               ▼
 ┌─────────────────────────────┐
-│  4. ENRICHMENT              │  Cross-reference with 2,750+ rules
+│  4. ENRICHMENT              │  Compare drafts with SigmaHQ
 │     Global Sigma Match      │  Existing detection surfacing
 │     Atomic Red Team tests   │  Attack simulation scenarios
 │     QA scoring              │  Automated quality validation
@@ -326,7 +322,6 @@ LOG_FORMAT=text
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `POST` | `/api/analyze` | Full analysis pipeline (JSON response) |
 | `POST` | `/api/analyze/stream` | Full analysis pipeline (SSE streaming) |
 | `POST` | `/api/analyze/pdf/stream` | PDF analysis pipeline (SSE streaming) |
 | `POST` | `/api/generate_rule` | Generate individual detection rules |
@@ -388,7 +383,7 @@ PERSEPTOR/
 │       ├── pages/               # Route-level page components
 │       ├── store/               # Redux store & slices
 │       └── services/            # API client layer
-├── Global_Sigma_Rules/          # 2,750+ community detection rules
+├── Global_Sigma_Rules/          # SigmaHQ community detection rules
 ├── docker/                      # Docker configuration
 │   ├── docker-compose.yml       # Container orchestration
 │   ├── Dockerfile.backend       # Python backend image

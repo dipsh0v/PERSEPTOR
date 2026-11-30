@@ -732,12 +732,6 @@ class SigmaQA:
                 "Make a Sigma rule for detecting unauthorized access attempts in authentication logs",
                 "Create a Sigma rule for detecting data exfiltration attempts through network connections"
             ],
-            "yara": [
-                "Create a YARA rule to detect malicious PowerShell scripts with obfuscation",
-                "Generate a YARA rule for identifying ransomware file patterns",
-                "Make a YARA rule for detecting common malware droppers",
-                "Create a YARA rule for identifying suspicious document macros"
-            ],
             "splunk": [
                 "Create a Splunk query to detect lateral movement through SMB",
                 "Generate a Splunk query for identifying suspicious scheduled tasks",
@@ -790,7 +784,7 @@ class SigmaQA:
 
         Args:
             query: Natural language query
-            product: Target product (sigma, yara, splunk, qradar)
+            product: Target product (sigma, splunk, qradar)
         """
         if not self.provider:
             logger.error("No AI provider configured")
@@ -899,7 +893,7 @@ IMPORTANT: Return ONLY the JSON object. No markdown, no explanations outside JSO
         
         Args:
             rule: The rule to save
-            product: Product type (sigma, yara, splunk, qradar)
+            product: Product type (sigma, splunk, qradar)
             filename: Optional filename
         
         Returns:
@@ -950,7 +944,7 @@ IMPORTANT: Return ONLY the JSON object. No markdown, no explanations outside JSO
         
         Args:
             query: Natural language query
-            product: Target product (sigma, yara, splunk, qradar)
+            product: Target product (sigma, splunk, qradar)
         """
         print_rule("Processing Query")
         print_panel(query, title="Input Query")

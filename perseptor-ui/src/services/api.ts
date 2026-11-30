@@ -94,18 +94,6 @@ export const apiClient = client;
 
 // ─── Type Definitions ───────────────────────────────────────────────────────
 
-export interface YaraRule {
-  name: string;
-  description: string;
-  rule: string;
-  severity: string;
-  tags: string[];
-  metadata: {
-    author: string;
-    version: string;
-  };
-}
-
 export interface SigmaMatch {
   id: string;
   title: string;
@@ -163,7 +151,6 @@ export interface AnalysisData {
   ttps: TTP[];
   threat_actors: string[];
   tools_or_malware: string[];
-  yara_rules: YaraRule[];
   sigma_matches: SigmaMatch[];
   generated_sigma_rules: string[];
 }
@@ -265,15 +252,6 @@ export interface AnalysisResult {
   siem_queries: SIEMQueries;
   hunting_queries?: HuntingQueries;
   atomic_tests?: AtomicTest[];
-  yara_rules: Array<{
-    name: string;
-    description: string;
-    severity: string;
-    rule: string;
-    tags: string[];
-    ioc_type?: string;
-    ioc_count?: number;
-  }>;
   sigma_matches: Array<{
     id: string;
     title: string;

@@ -118,7 +118,7 @@ export const createSession = createAsyncThunk(
       const response = await apiClient.post('/api/session', {
         api_key: payload.apiKey,
         provider: payload.provider,
-        model_preference: payload.model,
+        model: payload.model,
       });
       return response.data;
     } catch (error: any) {
@@ -237,6 +237,8 @@ const settingsSlice = createSlice({
         if (action.payload.model_preference) {
           state.selectedModel = action.payload.model_preference;
         }
+        // The key now lives in the encrypted server-side session; drop the plain copy.
+        state.apiKey = '';
         state.isConnected = true;
       })
       .addCase(createSession.rejected, (state, action) => {

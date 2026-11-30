@@ -1,54 +1,67 @@
-import React, { useEffect } from 'react';
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
-import { ThemeProvider, CssBaseline } from '@mui/material';
+import React, { lazy, Suspense, useEffect } from 'react';
+import { BrowserRouter as Router, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Provider } from 'react-redux';
-import { store, useAppSelector, useAppDispatch } from './store';
-import { hydrateSettings, fetchProviders } from './store/slices/settingsSlice';
+import { store, useAppDispatch } from './store';
+import { fetchProviders, hydrateSettings } from './store/slices/settingsSlice';
+import { fetchReports } from './store/slices/reportsSlice';
 import { loadPersistedSettings } from './store/middleware/persistMiddleware';
-import { getTheme } from './theme';
-import Layout from './components/Layout';
-import Dashboard from './pages/Dashboard';
-import Reports from './pages/Reports';
-import QA from './pages/QA';
-import CreatedRules from './pages/CreatedRules';
-import AboutPerseptor from './pages/AboutPerseptor';
-import Settings from './pages/Settings';
+import { AppShell } from './ui/components';
 
-/**
- * Inner app component that has access to Redux store.
- * Handles theme switching based on settings state.
- */
+const Landing = lazy(() => import('./pages/Landing'));
+const Analyze = lazy(() => import('./pages/Analyze'));
+const Brief = lazy(() => import('./pages/Brief'));
+const Library = lazy(() => import('./pages/Library'));
+const RuleLab = lazy(() => import('./pages/RuleLab'));
+const Coverage = lazy(() => import('./pages/Coverage'));
+const Engine = lazy(() => import('./pages/Engine'));
+
+/** Each route change starts at the top, like a page load. */
+const ScrollReset: React.FC = () => {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
+  return null;
+};
+
 const AppContent: React.FC = () => {
   const dispatch = useAppDispatch();
-  const themeMode = useAppSelector((state) => state.settings.themeMode);
-  const currentTheme = getTheme(themeMode);
 
-  // Hydrate settings from localStorage on mount, then load the current model
-  // lists so a stale saved model is replaced before any analysis runs
+  // Hydrate settings from localStorage, then load the current model lists
+  // so a stale saved model is replaced before any analysis runs.
   useEffect(() => {
     const persisted = loadPersistedSettings();
     if (persisted) {
       dispatch(hydrateSettings(persisted));
     }
     dispatch(fetchProviders());
+    dispatch(fetchReports());
   }, [dispatch]);
 
   return (
-    <ThemeProvider theme={currentTheme}>
-      <CssBaseline />
-      <Router>
-        <Layout>
-          <Routes>
-            <Route path="/about" element={<AboutPerseptor />} />
-            <Route path="/" element={<Dashboard />} />
-            <Route path="/reports" element={<Reports />} />
-            <Route path="/qa" element={<QA />} />
-            <Route path="/rules" element={<CreatedRules />} />
-            <Route path="/settings" element={<Settings />} />
-          </Routes>
-        </Layout>
-      </Router>
-    </ThemeProvider>
+    <Router>
+      <ScrollReset />
+      <Suspense fallback={<div className="lbl" style={{ padding: 32 }}>Loading…</div>}>
+        <Routes>
+          <Route path="/" element={<Landing />} />
+          <Route path="/brief/:id" element={<Brief />} />
+          <Route element={<AppShell />}>
+            <Route path="/analyze" element={<Analyze />} />
+            <Route path="/library" element={<Library />} />
+            <Route path="/lab" element={<RuleLab />} />
+            <Route path="/coverage" element={<Coverage />} />
+            <Route path="/engine" element={<Engine />} />
+          </Route>
+          {/* Old addresses */}
+          <Route path="/reports" element={<Navigate to="/library" replace />} />
+          <Route path="/rules" element={<Navigate to="/lab" replace />} />
+          <Route path="/qa" element={<Navigate to="/lab" replace />} />
+          <Route path="/settings" element={<Navigate to="/engine" replace />} />
+          <Route path="/about" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Suspense>
+    </Router>
   );
 };
 

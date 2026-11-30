@@ -7,7 +7,7 @@
 import { createSlice, createAsyncThunk, PayloadAction } from '@reduxjs/toolkit';
 import type { AnalysisResult } from '../../services/api';
 import type { RootState } from '../index';
-import type { SSEEvent } from '../../components/AnalysisProgressOverlay';
+import type { SSEEvent } from '../../lib/stages';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -209,7 +209,7 @@ export const analyzePdfStream = createAsyncThunk(
         formData.append('openai_api_key', apiKey);
       }
 
-      dispatch(sseStreamStarted());
+      dispatch(sseStreamStarted(file.name));
 
       const response = await fetch('/api/analyze/pdf/stream', {
         method: 'POST',
@@ -232,39 +232,6 @@ export const analyzePdfStream = createAsyncThunk(
       return rejectWithValue(message);
     } finally {
       abortController = null;
-    }
-  }
-);
-
-// Also keep the old non-streaming thunk as fallback
-export const analyzeUrl = createAsyncThunk(
-  'analysis/analyzeUrl',
-  async (url: string, { getState, rejectWithValue }) => {
-    try {
-      const { apiClient } = await import('../../services/api');
-      const state = getState() as RootState;
-      const { sessionToken, aiProvider, selectedModel, apiKey } = state.settings;
-
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      };
-      if (sessionToken) {
-        headers['X-Session-Token'] = sessionToken;
-      }
-
-      const body: Record<string, any> = { url };
-      if (!sessionToken && apiKey) {
-        body.openai_api_key = apiKey;
-      }
-      body.provider = aiProvider;
-      body.model = selectedModel;
-
-      const response = await apiClient.post('/api/analyze', body, { headers });
-      return response.data as AnalysisResult;
-    } catch (error: any) {
-      const message =
-        error.response?.data?.error || error.message || 'Analysis failed';
-      return rejectWithValue(message);
     }
   }
 );
@@ -302,7 +269,8 @@ const analysisSlice = createSlice({
     clearError(state) {
       state.error = null;
     },
-    sseStreamStarted(state) {
+    sseStreamStarted(state, action: PayloadAction<string | null | undefined>) {
+      state.pdfFileName = action.payload ?? null;
       state.streaming = true;
       state.loading = true;
       state.error = null;
@@ -378,31 +346,6 @@ const analysisSlice = createSlice({
         state.streaming = false;
         state.error = action.payload as string;
         state.sseCurrentStage = 'error';
-      });
-
-    // ── Legacy (non-streaming) ──
-    builder
-      .addCase(analyzeUrl.pending, (state) => {
-        state.loading = true;
-        state.error = null;
-        state.result = null;
-      })
-      .addCase(analyzeUrl.fulfilled, (state, action) => {
-        state.loading = false;
-        state.result = action.payload;
-        state.history.unshift({
-          id: Date.now().toString(),
-          url: state.url,
-          timestamp: new Date().toISOString(),
-          summary: action.payload.threat_summary?.substring(0, 120) || '',
-        });
-        if (state.history.length > 50) {
-          state.history = state.history.slice(0, 50);
-        }
-      })
-      .addCase(analyzeUrl.rejected, (state, action) => {
-        state.loading = false;
-        state.error = action.payload as string;
       });
   },
 });

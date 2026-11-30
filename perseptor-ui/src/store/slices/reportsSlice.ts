@@ -36,11 +36,7 @@ export const fetchReports = createAsyncThunk(
   async (_, { getState, rejectWithValue }) => {
     try {
       const response = await apiClient.get('/api/reports');
-      const reports = (response.data.reports || []).map((report: any) => ({
-        ...report,
-        yara_rules: Array.isArray(report.yara_rules) ? report.yara_rules : [],
-      }));
-      return reports as ReportEntry[];
+      return (response.data.reports || []) as ReportEntry[];
     } catch (error: any) {
       return rejectWithValue(error.response?.data?.error || 'Failed to fetch reports');
     }

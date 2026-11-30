@@ -126,7 +126,7 @@ cp .env.example .env
 
 ### Volumes
 - `modules/` and `api/` are bind-mounted for live development
-- `Global_Sigma_Rules/` mounted read-only (2,750+ detection rules)
+- `Global_Sigma_Rules/` mounted read-only (SigmaHQ corpus, 3,700+ rules)
 - Named volume `perseptor-data` persists the SQLite database
 
 ## Troubleshooting
@@ -157,7 +157,7 @@ docker compose exec frontend cat /etc/nginx/conf.d/default.conf
 ```
 
 ### Sigma rules
-2,750+ community Sigma rules from SigmaHQ are automatically loaded from `Global_Sigma_Rules/` and mounted read-only into the backend container.
+The SigmaHQ corpus (3,700+ rules, refreshed with `python scripts/update_sigma_rules.py`) is automatically loaded from `Global_Sigma_Rules/` and mounted read-only into the backend container.
 
 ## Security
 

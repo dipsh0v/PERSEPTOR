@@ -205,7 +205,6 @@ def _smart_fetch_url(url: str) -> tuple:
             logger.warning(f"Playwright fallback failed: {e}")
 
     return text_content, soup, False
-from modules.yara_generator import generate_yara_rules, yara_rules_to_text
 from modules.sigma_generator import (
     generate_sigma_rules_for_analysis,
     sigma_rules_to_yaml,
@@ -213,10 +212,7 @@ from modules.sigma_generator import (
 )
 from modules.siem_query_generator import generate_siem_queries, siem_queries_to_flat
 from modules.mitre_mapping import map_iocs_to_mitre, get_mitre_tags, get_tactic_summary
-from modules.sigma_matcher import (
-    load_sigma_rules_local,
-    match_sigma_rules_with_report
-)
+from modules.sigma_matcher import match_report, flatten_matches, warm_up as warm_sigma_index
 from modules.ai.provider_factory import get_provider, get_available_providers
 from modules.database import init_db, ReportRepository, RuleRepository, TokenUsageRepository
 from modules.session_manager import session_manager
@@ -248,6 +244,9 @@ def add_security_headers(response):
 
 # Initialize database
 init_db()
+
+SIGMA_CORPUS_DIR = os.path.join(parent_dir, "Global_Sigma_Rules")
+warm_sigma_index(SIGMA_CORPUS_DIR)
 logger.info("Database initialized")
 
 # Initialize QA system
@@ -301,314 +300,6 @@ def _extract_provider_params(data):
             provider_name = 'google'
 
     return api_key, provider_name, model_name
-
-@app.route('/api/analyze', methods=['POST', 'OPTIONS'])
-def analyze_url():
-    if request.method == 'OPTIONS':
-        response = jsonify({'status': 'ok'})
-        # CORS already handled by Flask-CORS, but add headers for OPTIONS
-        return response
-    
-    try:
-        data = request.json
-        if not data:
-            raise ValueError("No JSON data received")
-            
-        url = data.get('url')
-        if not url:
-            raise ValueError("URL is required")
-
-        # Validate URL (SSRF protection)
-        url_valid, url_error = validate_url(url)
-        if not url_valid:
-            return jsonify({"error": url_error}), 400
-
-        # Multi-provider support (backward compatible)
-        api_key, provider_name, model_name = _extract_provider_params(data)
-        if not api_key:
-            raise ValueError("API key is required (api_key or openai_api_key)")
-
-        # Validate API key format
-        key_valid, key_error = validate_api_key(api_key)
-        if not key_valid:
-            return jsonify({"error": key_error}), 400
-
-        # Keep backward compat variable name for downstream calls
-        openai_api_key = api_key
-
-        logger.info(f"Starting analysis for URL: {url} (provider: {provider_name})")
-
-        # Fetch content from URL with smart fallback
-        try:
-            text_content, soup, used_pw = _smart_fetch_url(url)
-            logger.info(f"Extracted {len(text_content)} chars from URL (playwright={used_pw})")
-        except Exception as e:
-            logger.error(f"Error fetching URL: {str(e)}")
-            raise ValueError(f"Error fetching URL: {str(e)}")
-
-        # Collect images
-        try:
-            static_imgs = extract_image_urls_static(soup, url)
-            dynamic_imgs = get_dynamic_image_urls(url)
-            all_imgs = list(set(static_imgs + dynamic_imgs))
-        except Exception as e:
-            logger.error(f"Error extracting images: {str(e)}")
-            all_imgs = []
-
-        # OCR processing
-        try:
-            images_ocr_text = extract_text_from_images(all_imgs)
-            combined_text = text_content + "\n\n[IMAGE_OCR_SECTION]\n" + images_ocr_text
-        except Exception as e:
-            logger.error(f"Error in OCR processing: {str(e)}")
-            images_ocr_text = ""
-            combined_text = text_content
-
-        # Validate extracted text
-        if not combined_text or len(combined_text.strip()) < 50:
-            raise ValueError(
-                f"Could not extract sufficient text from URL ({len(combined_text.strip())} chars). "
-                "The page may require JavaScript rendering or may be blocking automated access."
-            )
-
-        # Threat summary
-        try:
-            threat_summary = summarize_threat_report(
-                text=combined_text,
-                openai_api_key=openai_api_key,
-                provider_name=provider_name,
-                model_name=model_name,
-            )
-        except Exception as e:
-            logger.error(f"Error generating threat summary: {str(e)}")
-            threat_summary = "Error generating threat summary"
-
-        # IOC and TTP analysis (with JSON repair for AI quirks)
-        try:
-            from modules.pipeline.output_validator import OutputValidator as OV
-
-            gpt_json_str = extract_iocs_ttps_gpt(
-                combined_text,
-                openai_api_key=openai_api_key,
-                provider_name=provider_name,
-                model_name=model_name,
-            )
-            # Use OutputValidator with repair (handles \escape, truncation, etc.)
-            is_valid, parsed = OV.validate_json(gpt_json_str)
-            if is_valid and isinstance(parsed, dict):
-                analysis_data = parsed
-                ioc_count = sum(
-                    len(v) for v in parsed.get("indicators_of_compromise", {}).values()
-                    if isinstance(v, list)
-                )
-                logger.info(f"IoC analysis parsed OK: {ioc_count} total indicators")
-            else:
-                logger.warning(f"IoC analysis JSON repair failed, raw length: {len(gpt_json_str)}")
-                analysis_data = safe_json_parse(gpt_json_str)
-        except Exception as e:
-            logger.error(f"Error in IOC/TTP analysis: {str(e)}")
-            analysis_data = {"error": "Error in IOC/TTP analysis"}
-
-        # YARA rules (structured output)
-        try:
-            yara_rules = generate_yara_rules(analysis_data)
-        except Exception as e:
-            logger.error(f"Error generating YARA rules: {str(e)}")
-            yara_rules = []
-
-        # MITRE ATT&CK Mapping
-        try:
-            mitre_techniques = map_iocs_to_mitre(analysis_data)
-            mitre_tags = get_mitre_tags(mitre_techniques)
-            tactic_summary = get_tactic_summary(mitre_techniques)
-        except Exception as e:
-            logger.error(f"Error in MITRE mapping: {str(e)}")
-            mitre_techniques = []
-            mitre_tags = []
-            tactic_summary = {}
-
-        # IoC-based Sigma rules (structured, from analysis data)
-        try:
-            ioc_sigma_rules = generate_sigma_rules_for_analysis(
-                analysis_data, article_url=url
-            )
-            ioc_sigma_yaml = sigma_rules_to_yaml(ioc_sigma_rules)
-        except Exception as e:
-            logger.error(f"Error generating IoC Sigma rules: {str(e)}")
-            ioc_sigma_rules = []
-            ioc_sigma_yaml = ""
-
-        # AI-generated Sigma rules (from article text via AI)
-        try:
-            more_sigma_rules = generate_more_sigma_rules_from_article(
-                article_text=text_content,
-                images_ocr_text=images_ocr_text,
-                openai_api_key=openai_api_key,
-                provider_name=provider_name,
-                model_name=model_name,
-            )
-
-            if more_sigma_rules and not more_sigma_rules.startswith("Error"):
-                rules = []
-                current_rule = []
-                for line in more_sigma_rules.split('\n'):
-                    if line.strip().startswith('title:'):
-                        if current_rule:
-                            rules.append('\n'.join(current_rule))
-                        current_rule = [line]
-                    elif not any(skip in line for skip in [
-                        '–––––––', 'These rules can be further tuned',
-                        'Below are two Sigma rules', 'This rule detects',
-                        'This query searches'
-                    ]):
-                        if current_rule or line.strip():
-                            current_rule.append(line)
-                if current_rule:
-                    rules.append('\n'.join(current_rule))
-                more_sigma_rules = '\n\n'.join(rules)
-            else:
-                more_sigma_rules = ""
-        except Exception as e:
-            logger.error(f"Error generating AI Sigma rules: {str(e)}")
-            more_sigma_rules = ""
-
-        # Combine all Sigma rules
-        all_sigma_yaml = ioc_sigma_yaml
-        if more_sigma_rules:
-            all_sigma_yaml = all_sigma_yaml + "\n---\n" + more_sigma_rules if all_sigma_yaml else more_sigma_rules
-
-        # SIEM Queries (structured, from IoC data directly)
-        try:
-            siem_structured = generate_siem_queries(analysis_data)
-            siem_queries = siem_queries_to_flat(siem_structured)
-        except Exception as e:
-            logger.error(f"Error generating SIEM queries: {str(e)}")
-            siem_queries = {
-                "splunk": {"description": "Error", "query": "Error", "notes": str(e)},
-                "qradar": {"description": "Error", "query": "Error", "notes": str(e)},
-                "elastic": {"description": "Error", "query": "Error", "notes": str(e)},
-                "sentinel": {"description": "Error", "query": "Error", "notes": str(e)},
-            }
-
-        # AI-refined SIEM queries (if AI-generated Sigma rules exist)
-        try:
-            if more_sigma_rules:
-                ai_siem = convert_sigma_to_siem_queries(
-                    sigma_rules=more_sigma_rules,
-                    openai_api_key=openai_api_key,
-                    provider_name=provider_name,
-                    model_name=model_name,
-                )
-                if isinstance(ai_siem, dict):
-                    for platform in ("splunk", "qradar", "elastic", "sentinel"):
-                        if platform in ai_siem and platform in siem_queries:
-                            existing = siem_queries[platform].get("query", "")
-                            ai_query = ai_siem[platform].get("query", "")
-                            # Ensure both are strings (Elastic queries may be dicts)
-                            if isinstance(existing, dict):
-                                existing = json.dumps(existing, indent=2)
-                            elif not isinstance(existing, str):
-                                existing = str(existing)
-                            if isinstance(ai_query, dict):
-                                ai_query = json.dumps(ai_query, indent=2)
-                            elif not isinstance(ai_query, str):
-                                ai_query = str(ai_query)
-                            if ai_query and ai_query != "N/A":
-                                siem_queries[platform]["query"] = existing + "\n\n/* AI-Refined */\n" + ai_query
-                                siem_queries[platform]["notes"] = "Includes both IoC-based and AI-refined queries"
-        except Exception as e:
-            logger.error(f"Error in AI SIEM refinement: {str(e)}")
-
-        # Atomic Red Team test scenarios
-        atomic_tests = []
-        try:
-            if all_sigma_yaml and len(all_sigma_yaml.strip()) > 20:
-                atomic_tests = generate_atomic_tests_from_sigma(
-                    sigma_rules=all_sigma_yaml,
-                    threat_context=threat_summary,
-                    openai_api_key=openai_api_key,
-                    provider_name=provider_name,
-                    model_name=model_name,
-                )
-                logger.info(f"Generated {len(atomic_tests)} atomic test scenarios")
-        except Exception as e:
-            logger.error(f"Error generating atomic tests: {str(e)}")
-            atomic_tests = []
-
-        # Global Sigma matching
-        try:
-            # Use Global_Sigma_Rules directory within the project
-            sigma_rules_directory = os.path.join(parent_dir, "Global_Sigma_Rules")
-            
-            if os.path.exists(sigma_rules_directory):
-                logger.info(f"Loading Sigma rules from: {sigma_rules_directory}")
-                sigma_rules = load_sigma_rules_local(sigma_rules_directory)
-                logger.info(f"Loaded {len(sigma_rules)} Sigma rules")
-                sigma_matches = match_sigma_rules_with_report(
-                    sigma_rules=sigma_rules,
-                    analysis_data=analysis_data,
-                    report_text=combined_text.lower(),
-                    root_directory=sigma_rules_directory,
-                    mitre_techniques=mitre_techniques if 'mitre_techniques' in dir() else None,
-                    threshold=25.0,
-                    max_results=15,
-                )
-                logger.info(f"Found {len(sigma_matches)} Sigma matches")
-            else:
-                logger.warning(f"Sigma rules directory not found: {sigma_rules_directory}")
-                sigma_matches = []
-        except Exception as e:
-            logger.error(f"Error in Sigma matching: {str(e)}")
-            logger.error(traceback.format_exc())
-            sigma_matches = []
-
-        # Create response
-        response = {
-            "threat_summary": threat_summary,
-            "analysis_data": {
-                "indicators_of_compromise": analysis_data.get("indicators_of_compromise", {}),
-                "ttps": analysis_data.get("ttps", []),
-                "threat_actors": analysis_data.get("threat_actors", []),
-                "tools_or_malware": analysis_data.get("tools_or_malware", [])
-            },
-            "mitre_mapping": {
-                "techniques": mitre_techniques,
-                "tactic_summary": tactic_summary,
-                "tags": mitre_tags,
-            },
-            "yara_rules": yara_rules,
-            "ioc_sigma_rules": ioc_sigma_rules,
-            "generated_sigma_rules": all_sigma_yaml,
-            "siem_queries": siem_queries,
-            "atomic_tests": atomic_tests,
-            "sigma_matches": sigma_matches,
-        }
-
-        # Sanitize output
-        response = sanitize_for_json(response)
-
-        # Save report to database
-        report_data = {
-            'id': str(uuid.uuid4()),
-            'url': url,
-            'timestamp': datetime.now().isoformat(),
-            'provider': provider_name,
-            'model': model_name,
-            **response
-        }
-        ReportRepository.create(report_data)
-        logger.info(f"Saved report with ID: {report_data['id']}")
-
-        return jsonify(response)
-
-    except Exception as e:
-        logger.error(f"Error in analyze_url: {str(e)}")
-        logger.error(traceback.format_exc())
-        return jsonify({
-            "error": str(e),
-            "traceback": traceback.format_exc()
-        }), 500
-
 
 @app.route('/api/analyze/stream', methods=['POST', 'OPTIONS'])
 def analyze_url_stream():
@@ -792,16 +483,12 @@ def analyze_url_stream():
             # ── Stage 3: Parallel rule generation ─────────────────────
             yield sse("rules", 55, "Generating detection rules...")
 
-            yara_rules = []
             mitre_techniques = []
             mitre_tags = []
             tactic_summary = {}
             ioc_sigma_rules = []
             ioc_sigma_yaml = ""
             sigma_matches = []
-
-            def _do_yara():
-                return generate_yara_rules(analysis_data)
 
             def _do_mitre():
                 techs = map_iocs_to_mitre(analysis_data)
@@ -814,33 +501,11 @@ def analyze_url_stream():
                 yaml_str = sigma_rules_to_yaml(rules)
                 return rules, yaml_str
 
-            def _do_global_sigma():
-                sigma_rules_directory = os.path.join(parent_dir, "Global_Sigma_Rules")
-                if not os.path.exists(sigma_rules_directory):
-                    return []
-                all_rules = load_sigma_rules_local(sigma_rules_directory)
-                return match_sigma_rules_with_report(
-                    sigma_rules=all_rules,
-                    analysis_data=analysis_data,
-                    report_text=combined_text.lower(),
-                    root_directory=sigma_rules_directory,
-                    mitre_techniques=None,
-                    threshold=25.0,
-                    max_results=15,
-                )
 
             mitre_techniques = []
             with ThreadPoolExecutor(max_workers=3) as executor:
-                future_yara = executor.submit(_do_yara)
                 future_mitre = executor.submit(_do_mitre)
                 future_ioc_sigma = executor.submit(_do_ioc_sigma)
-
-                try:
-                    yara_rules = future_yara.result(timeout=120)
-                    yield sse("yara_done", 62, f"Generated {len(yara_rules)} YARA rules")
-                except Exception as e:
-                    logger.error(f"YARA error: {e}")
-                    yield sse("yara_done", 62, "YARA generation failed")
 
                 try:
                     mitre_techniques, mitre_tags, tactic_summary = future_mitre.result(timeout=120)
@@ -861,34 +526,35 @@ def analyze_url_stream():
                     logger.error(f"IoC Sigma error: {e}")
                     yield sse("sigma_done", 75, "Sigma generation failed")
 
-            # Global Sigma matching — runs AFTER MITRE so it can use technique data
-            yield sse("sigma_match", 76, "Matching global Sigma rules with MITRE data...")
-            try:
-                sigma_rules_directory = os.path.join(parent_dir, "Global_Sigma_Rules")
-                if os.path.exists(sigma_rules_directory):
-                    all_sigma_rules = load_sigma_rules_local(sigma_rules_directory)
-                    sigma_matches = match_sigma_rules_with_report(
-                        sigma_rules=all_sigma_rules,
-                        analysis_data=analysis_data,
-                        report_text=combined_text.lower(),
-                        root_directory=sigma_rules_directory,
-                        mitre_techniques=mitre_techniques,
-                        threshold=25.0,
-                        max_results=15,
-                    )
-                else:
-                    sigma_matches = []
-                yield sse("sigma_match_done", 80, f"Matched {len(sigma_matches)} global Sigma rules",
-                         {"sigma_matches": sigma_matches})
-            except Exception as e:
-                logger.error(f"Global Sigma error: {e}")
-                sigma_matches = []
-                yield sse("sigma_match_done", 80, "Sigma matching failed")
-
-            # ── Combine all Sigma BEFORE SIEM conversion ─────────────
+            # ── Combine all Sigma drafts ─────────────────────────────
             all_sigma_yaml = ioc_sigma_yaml
             if more_sigma_rules:
                 all_sigma_yaml = (all_sigma_yaml + "\n---\n" + more_sigma_rules) if all_sigma_yaml else more_sigma_rules
+
+            # ── Compare drafts and techniques with the SigmaHQ corpus ──
+            yield sse("sigma_match", 76, "Comparing drafts with SigmaHQ...")
+            sigma_match = {}
+            sigma_matches = []
+            try:
+                techniques = list(analysis_data.get("ttps", []) or []) + [
+                    {"mitre_id": t.get("technique_id"), "technique_name": t.get("technique_name"), "description": t.get("description", "")}
+                    for t in (mitre_techniques or []) if isinstance(t, dict)
+                ]
+                sigma_match = match_report(
+                    SIGMA_CORPUS_DIR,
+                    drafts_yaml=all_sigma_yaml,
+                    techniques=[t for t in techniques if isinstance(t, dict)],
+                    iocs=analysis_data.get("indicators_of_compromise", {}),
+                    context_terms=list(analysis_data.get("tools_or_malware", []) or []) + list(analysis_data.get("threat_actors", []) or []),
+                )
+                sigma_matches = flatten_matches(sigma_match)
+                yield sse("sigma_match_done", 80,
+                          f"{len(sigma_matches)} SigmaHQ rules overlap your drafts; "
+                          f"{len(sigma_match.get('by_technique', {}))} techniques have community rules",
+                          {"sigma_match": sigma_match, "sigma_matches": sigma_matches})
+            except Exception as e:
+                logger.error(f"SigmaHQ matching error: {e}")
+                yield sse("sigma_match_done", 80, "SigmaHQ comparison failed")
 
             # ── Stage 4: SIEM + Hunting queries (parallel) ───────────
             yield sse("siem", 82, "Generating SIEM detection & hunting queries...")
@@ -1003,7 +669,7 @@ def analyze_url_stream():
                     "tactic_summary": tactic_summary,
                     "tags": mitre_tags,
                 },
-                "yara_rules": yara_rules,
+                "sigma_match": sigma_match,
                 "ioc_sigma_rules": ioc_sigma_rules,
                 "generated_sigma_rules": all_sigma_yaml,
                 "siem_queries": siem_queries,
@@ -1025,6 +691,7 @@ def analyze_url_stream():
                     **response
                 }
                 ReportRepository.create(report_data)
+                response['id'] = report_data['id']
                 logger.info(f"Saved report with ID: {report_data['id']}")
             except Exception as e:
                 logger.error(f"Error saving report: {e}")
@@ -1225,16 +892,12 @@ def analyze_pdf_stream():
             # ── Stage 3: Parallel rule generation ─────────────────────
             yield sse("rules", 55, "Generating detection rules...")
 
-            yara_rules = []
             mitre_techniques = []
             mitre_tags = []
             tactic_summary = {}
             ioc_sigma_rules = []
             ioc_sigma_yaml = ""
             sigma_matches = []
-
-            def _do_yara():
-                return generate_yara_rules(analysis_data)
 
             def _do_mitre():
                 techs = map_iocs_to_mitre(analysis_data)
@@ -1249,16 +912,8 @@ def analyze_pdf_stream():
 
             mitre_techniques = []
             with ThreadPoolExecutor(max_workers=3) as executor:
-                future_yara = executor.submit(_do_yara)
                 future_mitre = executor.submit(_do_mitre)
                 future_ioc_sigma = executor.submit(_do_ioc_sigma)
-
-                try:
-                    yara_rules = future_yara.result(timeout=120)
-                    yield sse("yara_done", 62, f"Generated {len(yara_rules)} YARA rules")
-                except Exception as e:
-                    logger.error(f"YARA error: {e}")
-                    yield sse("yara_done", 62, "YARA generation failed")
 
                 try:
                     mitre_techniques, mitre_tags, tactic_summary = future_mitre.result(timeout=120)
@@ -1279,34 +934,35 @@ def analyze_pdf_stream():
                     logger.error(f"IoC Sigma error: {e}")
                     yield sse("sigma_done", 75, "Sigma generation failed")
 
-            # Global Sigma matching
-            yield sse("sigma_match", 76, "Matching global Sigma rules with MITRE data...")
-            try:
-                sigma_rules_directory = os.path.join(parent_dir, "Global_Sigma_Rules")
-                if os.path.exists(sigma_rules_directory):
-                    all_sigma_rules = load_sigma_rules_local(sigma_rules_directory)
-                    sigma_matches = match_sigma_rules_with_report(
-                        sigma_rules=all_sigma_rules,
-                        analysis_data=analysis_data,
-                        report_text=combined_text.lower(),
-                        root_directory=sigma_rules_directory,
-                        mitre_techniques=mitre_techniques,
-                        threshold=25.0,
-                        max_results=15,
-                    )
-                else:
-                    sigma_matches = []
-                yield sse("sigma_match_done", 80, f"Matched {len(sigma_matches)} global Sigma rules",
-                         {"sigma_matches": sigma_matches})
-            except Exception as e:
-                logger.error(f"Global Sigma error: {e}")
-                sigma_matches = []
-                yield sse("sigma_match_done", 80, "Sigma matching failed")
-
-            # ── Combine all Sigma BEFORE SIEM conversion ─────────────
+            # ── Combine all Sigma drafts ─────────────────────────────
             all_sigma_yaml = ioc_sigma_yaml
             if more_sigma_rules:
                 all_sigma_yaml = (all_sigma_yaml + "\n---\n" + more_sigma_rules) if all_sigma_yaml else more_sigma_rules
+
+            # ── Compare drafts and techniques with the SigmaHQ corpus ──
+            yield sse("sigma_match", 76, "Comparing drafts with SigmaHQ...")
+            sigma_match = {}
+            sigma_matches = []
+            try:
+                techniques = list(analysis_data.get("ttps", []) or []) + [
+                    {"mitre_id": t.get("technique_id"), "technique_name": t.get("technique_name"), "description": t.get("description", "")}
+                    for t in (mitre_techniques or []) if isinstance(t, dict)
+                ]
+                sigma_match = match_report(
+                    SIGMA_CORPUS_DIR,
+                    drafts_yaml=all_sigma_yaml,
+                    techniques=[t for t in techniques if isinstance(t, dict)],
+                    iocs=analysis_data.get("indicators_of_compromise", {}),
+                    context_terms=list(analysis_data.get("tools_or_malware", []) or []) + list(analysis_data.get("threat_actors", []) or []),
+                )
+                sigma_matches = flatten_matches(sigma_match)
+                yield sse("sigma_match_done", 80,
+                          f"{len(sigma_matches)} SigmaHQ rules overlap your drafts; "
+                          f"{len(sigma_match.get('by_technique', {}))} techniques have community rules",
+                          {"sigma_match": sigma_match, "sigma_matches": sigma_matches})
+            except Exception as e:
+                logger.error(f"SigmaHQ matching error: {e}")
+                yield sse("sigma_match_done", 80, "SigmaHQ comparison failed")
 
             # ── Stage 4: SIEM + Hunting queries (parallel) ───────────
             yield sse("siem", 82, "Generating SIEM detection & hunting queries...")
@@ -1420,7 +1076,7 @@ def analyze_pdf_stream():
                     "tactic_summary": tactic_summary,
                     "tags": mitre_tags,
                 },
-                "yara_rules": yara_rules,
+                "sigma_match": sigma_match,
                 "ioc_sigma_rules": ioc_sigma_rules,
                 "generated_sigma_rules": all_sigma_yaml,
                 "siem_queries": siem_queries,
@@ -1442,6 +1098,7 @@ def analyze_pdf_stream():
                     **response
                 }
                 ReportRepository.create(report_data)
+                response['id'] = report_data['id']
                 logger.info(f"Saved PDF report with ID: {report_data['id']}")
             except Exception as e:
                 logger.error(f"Error saving report: {e}")
@@ -1614,6 +1271,29 @@ def get_reports():
         logger.error(f"Error fetching reports: {str(e)}")
         return jsonify({'error': str(e)}), 500
 
+@app.route('/api/reports/<report_id>/sigma-match', methods=['GET'])
+@rate_limit("read")
+def report_sigma_match(report_id):
+    """Compare a stored report's drafts and techniques with the current SigmaHQ corpus."""
+    report = ReportRepository.get_by_id(report_id)
+    if not report:
+        return jsonify({'error': 'Report not found'}), 404
+    analysis = report.get('analysis_data') or {}
+    techniques = [t for t in (analysis.get('ttps') or []) if isinstance(t, dict)]
+    techniques += [
+        {"mitre_id": t.get("technique_id"), "technique_name": t.get("technique_name"), "description": t.get("description", "")}
+        for t in ((report.get('mitre_mapping') or {}).get('techniques') or []) if isinstance(t, dict)
+    ]
+    result = match_report(
+        SIGMA_CORPUS_DIR,
+        drafts_yaml=report.get('generated_sigma_rules') or '',
+        techniques=techniques,
+        iocs=analysis.get('indicators_of_compromise', {}),
+        context_terms=list(analysis.get('tools_or_malware') or []) + list(analysis.get('threat_actors') or []),
+    )
+    return jsonify(sanitize_for_json(result))
+
+
 @app.route('/api/reports/<report_id>', methods=['DELETE'])
 def delete_report(report_id):
     """Delete a specific report from database"""
@@ -1698,13 +1378,14 @@ def get_usage():
 @app.route('/api/health', methods=['GET'])
 def health_check():
     """Health check endpoint with system status."""
-    sigma_rules_dir = config.sigma_rules_dir
     sigma_count = 0
-    if os.path.exists(sigma_rules_dir):
-        sigma_count = sum(
-            1 for f in os.listdir(sigma_rules_dir)
-            if f.endswith(('.yml', '.yaml'))
-        )
+    sigma_ref = None
+    manifest_path = os.path.join(SIGMA_CORPUS_DIR, "_manifest.json")
+    if os.path.exists(manifest_path):
+        with open(manifest_path, "r", encoding="utf-8") as f:
+            manifest = json.load(f)
+        sigma_count = manifest.get("total_rules", 0)
+        sigma_ref = manifest.get("ref")
 
     return jsonify({
         "status": "ok",
@@ -1714,6 +1395,7 @@ def health_check():
         "default_provider": config.default_provider,
         "default_model": config.default_model,
         "sigma_rules_loaded": sigma_count,
+        "sigma_corpus": sigma_ref,
         "available_providers": list(config.ai_providers.keys()),
         "timestamp": datetime.now().isoformat(),
     })

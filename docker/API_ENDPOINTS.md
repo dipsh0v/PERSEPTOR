@@ -11,17 +11,6 @@ Session-based authentication with Fernet encryption. Sessions are created automa
 
 ## Analysis Endpoints
 
-### POST /api/analyze
-Analyze a threat report URL and generate intelligence (JSON response).
-
-**Request Body:**
-```json
-{
-  "url": "https://example.com/threat-report",
-  "openai_api_key": "sk-..."
-}
-```
-
 ### POST /api/analyze/stream
 Analyze a threat report URL with real-time SSE streaming.
 
@@ -113,7 +102,7 @@ Health check endpoint.
   "default_provider": "openai",
   "default_model": "gpt-4.1-2025-04-14",
   "available_providers": ["openai", "anthropic", "google"],
-  "sigma_rules_loaded": 2750,
+  "sigma_rules_loaded": 3782,
   "debug": true,
   "timestamp": "2026-03-21T15:27:10.740107"
 }

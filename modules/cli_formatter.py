@@ -6,31 +6,6 @@ from rich.table import Table
 
 console = Console()
 
-def print_yara_rules_pretty(yara_rules: str):
-    """
-    This function splits YARA rules by `rule` keyword to display each rule separately.
-    Each rule will be shown in a panel for improved readability.
-    """
-    yara_rules_cleaned = yara_rules.strip()
-
-    # Split rules using regex for YARA's 'rule' keyword
-    rules = re.split(r'(?=rule\s)', yara_rules_cleaned)
-
-    if not rules:
-        rprint("[yellow]No YARA rules found.[/yellow]")
-        return
-
-    for i, rule_content in enumerate(rules, start=1):
-        if rule_content.strip():
-            panel_title = f"YARA Rule {i}"
-            panel = Panel(
-                rule_content.strip(),
-                title=panel_title,
-                subtitle="YARA Rule Syntax",
-                expand=True
-            )
-            console.print(panel)
-            console.rule()
 
 def print_additional_sigma_rules_in_tables(rules_text: str):
     """
