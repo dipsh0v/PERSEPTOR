@@ -583,6 +583,38 @@ const Settings: React.FC = () => {
                   >
                     Select AI Model
                   </Typography>
+                  <Box sx={{ flexGrow: 1 }} />
+                  {currentProvider && (
+                    <Tooltip
+                      title={
+                        currentProvider.live
+                          ? `Fetched from the ${currentProvider.display_name} Models API`
+                          : 'Built-in list. Connect with an API key to load the latest models.'
+                      }
+                    >
+                      <Chip
+                        size="small"
+                        label={currentProvider.live ? 'Live' : 'Built-in list'}
+                        sx={{
+                          fontFamily: '"Inter", sans-serif',
+                          fontWeight: 600,
+                          bgcolor: alpha(currentProvider.live ? '#22c55e' : theme.palette.text.secondary, 0.12),
+                          color: currentProvider.live ? '#22c55e' : theme.palette.text.secondary,
+                        }}
+                      />
+                    </Tooltip>
+                  )}
+                  <Tooltip title="Refresh model list">
+                    <span>
+                      <IconButton
+                        size="small"
+                        onClick={() => dispatch(fetchProviders({ refresh: true }))}
+                        disabled={settings.providersLoading}
+                      >
+                        <RefreshIcon fontSize="small" />
+                      </IconButton>
+                    </span>
+                  </Tooltip>
                 </Box>
                 <Typography
                   variant="body2"
@@ -735,7 +767,8 @@ const Settings: React.FC = () => {
                               )}
                             </Box>
                           </Box>
-                          {/* Cost info */}
+                          {/* Cost info (unknown for newly released models) */}
+                          {(model.cost_per_1k_input > 0 || model.cost_per_1k_output > 0) && (
                           <Box sx={{ display: 'flex', gap: 3, mt: 1.5, ml: 7.5 }}>
                             <Typography
                               variant="caption"
@@ -758,6 +791,7 @@ const Settings: React.FC = () => {
                               Output: ${model.cost_per_1k_output}/1K tokens
                             </Typography>
                           </Box>
+                          )}
                         </Paper>
                       );
                     }) || (

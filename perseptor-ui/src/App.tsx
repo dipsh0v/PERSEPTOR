@@ -3,7 +3,7 @@ import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import { ThemeProvider, CssBaseline } from '@mui/material';
 import { Provider } from 'react-redux';
 import { store, useAppSelector, useAppDispatch } from './store';
-import { hydrateSettings } from './store/slices/settingsSlice';
+import { hydrateSettings, fetchProviders } from './store/slices/settingsSlice';
 import { loadPersistedSettings } from './store/middleware/persistMiddleware';
 import { getTheme } from './theme';
 import Layout from './components/Layout';
@@ -23,12 +23,14 @@ const AppContent: React.FC = () => {
   const themeMode = useAppSelector((state) => state.settings.themeMode);
   const currentTheme = getTheme(themeMode);
 
-  // Hydrate settings from localStorage on mount
+  // Hydrate settings from localStorage on mount, then load the current model
+  // lists so a stale saved model is replaced before any analysis runs
   useEffect(() => {
     const persisted = loadPersistedSettings();
     if (persisted) {
       dispatch(hydrateSettings(persisted));
     }
+    dispatch(fetchProviders());
   }, [dispatch]);
 
   return (

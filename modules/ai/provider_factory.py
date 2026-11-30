@@ -72,7 +72,7 @@ def get_provider(
             from modules.ai.anthropic_provider import AnthropicProvider
             provider = AnthropicProvider(
                 api_key=api_key,
-                default_model=model or "claude-sonnet-4-20250514",
+                default_model=model or "claude-opus-5-5",
                 **kwargs,
             )
 
@@ -108,49 +108,38 @@ def _serialize_model(m) -> Dict:
     }
 
 
-def get_available_providers() -> List[Dict]:
+_PROVIDER_META = [
+    ("openai", "OpenAI", "sk-"),
+    ("anthropic", "Anthropic", "sk-ant-"),
+    ("google", "Google Gemini", "AIza"),
+]
+
+
+def get_available_providers(
+    api_keys: Optional[Dict[str, str]] = None, force_refresh: bool = False
+) -> List[Dict]:
     """Get list of available providers with their models.
+    OpenAI and Anthropic lists come live from their Models APIs when a key is
+    available (from api_keys or the environment); otherwise a static fallback.
     Returns format matching frontend ProviderInfo interface:
-      { provider, display_name, models: ModelInfo[], key_prefix }
+      { provider, display_name, models: ModelInfo[], key_prefix, live }
     """
+    from modules.ai.model_registry import get_models
+
+    api_keys = api_keys or {}
     providers = []
-
-    # OpenAI
-    try:
-        from modules.ai.openai_provider import OPENAI_MODELS
+    for name, display_name, key_prefix in _PROVIDER_META:
+        try:
+            models, live = get_models(name, api_keys.get(name), force_refresh=force_refresh)
+        except ImportError:
+            continue
         providers.append({
-            "provider": "openai",
-            "display_name": "OpenAI",
-            "models": [_serialize_model(m) for m in OPENAI_MODELS],
-            "key_prefix": "sk-",
+            "provider": name,
+            "display_name": display_name,
+            "models": [_serialize_model(m) for m in models],
+            "key_prefix": key_prefix,
+            "live": live,
         })
-    except ImportError:
-        pass
-
-    # Anthropic
-    try:
-        from modules.ai.anthropic_provider import ANTHROPIC_MODELS
-        providers.append({
-            "provider": "anthropic",
-            "display_name": "Anthropic",
-            "models": [_serialize_model(m) for m in ANTHROPIC_MODELS],
-            "key_prefix": "sk-ant-",
-        })
-    except ImportError:
-        pass
-
-    # Google
-    try:
-        from modules.ai.google_provider import GOOGLE_MODELS
-        providers.append({
-            "provider": "google",
-            "display_name": "Google Gemini",
-            "models": [_serialize_model(m) for m in GOOGLE_MODELS],
-            "key_prefix": "AIza",
-        })
-    except ImportError:
-        pass
-
     return providers
 
 

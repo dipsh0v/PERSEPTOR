@@ -1721,9 +1721,19 @@ def health_check():
 
 @app.route('/api/models', methods=['GET'])
 def get_models():
-    """Get available AI models organized by provider with detailed info."""
+    """Get available AI models organized by provider with detailed info.
+    If a session token is sent, its API key is used to fetch that provider's
+    live model list. Pass ?refresh=1 to bypass the model list cache.
+    """
+    api_keys = {}
+    session_token = request.headers.get('X-Session-Token')
+    if session_token:
+        session_data = session_manager.validate_session(session_token)
+        if session_data:
+            api_keys[session_data.get('provider', 'openai')] = session_data['api_key']
+    force_refresh = request.args.get('refresh') in ('1', 'true')
     return jsonify({
-        "providers": get_available_providers(),
+        "providers": get_available_providers(api_keys, force_refresh=force_refresh),
         "default_provider": config.default_provider,
         "default_model": config.default_model,
     })

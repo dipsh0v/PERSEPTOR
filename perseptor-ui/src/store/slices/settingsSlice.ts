@@ -22,6 +22,7 @@ export interface ProviderInfo {
   display_name: string;
   models: ModelInfo[];
   key_prefix: string;
+  live?: boolean; // true when the list came from the provider's Models API
 }
 
 export interface TokenUsage {
@@ -92,9 +93,14 @@ const initialState: SettingsState = {
 
 export const fetchProviders = createAsyncThunk(
   'settings/fetchProviders',
-  async (_, { rejectWithValue }) => {
+  async (options: { refresh?: boolean } | undefined, { getState, rejectWithValue }) => {
     try {
-      const response = await apiClient.get('/api/models');
+      // The session's API key lets the backend fetch that provider's live model list
+      const token = (getState() as { settings: SettingsState }).settings.sessionToken;
+      const response = await apiClient.get('/api/models', {
+        params: options?.refresh ? { refresh: 1 } : undefined,
+        headers: token ? { 'X-Session-Token': token } : undefined,
+      });
       return response.data.providers as ProviderInfo[];
     } catch (error: any) {
       return rejectWithValue(error.response?.data?.error || 'Failed to fetch providers');
@@ -201,6 +207,15 @@ const settingsSlice = createSlice({
       .addCase(fetchProviders.fulfilled, (state, action) => {
         state.providersLoading = false;
         state.availableProviders = action.payload;
+        // Keep the selection valid when the live list no longer has the saved model
+        const provider = action.payload.find((p) => p.provider === state.aiProvider);
+        if (
+          provider &&
+          provider.models.length > 0 &&
+          !provider.models.some((m) => m.model_id === state.selectedModel)
+        ) {
+          state.selectedModel = provider.models[0].model_id;
+        }
       })
       .addCase(fetchProviders.rejected, (state, action) => {
         state.providersLoading = false;

@@ -1,33 +1,35 @@
 """
 PERSEPTOR v2.0 - Anthropic Claude Provider
-Supports Claude Sonnet 4, Opus 4.6, Haiku 4.5.
+Model list is fetched live from the Models API (modules.ai.model_registry).
 """
 
 import time
 from typing import List, Optional
 from modules.ai.base_provider import AIProvider, AIResponse, Message, ModelInfo, TokenUsage
+from modules.ai.model_registry import anthropic_supports_temperature, find_model
 from modules.logging_config import get_logger
 
 logger = get_logger("ai.anthropic")
 
+# Fallback list, used when the live Models API can't be reached (see model_registry)
 ANTHROPIC_MODELS = [
     ModelInfo(
-        provider="anthropic", model_id="claude-sonnet-4-20250514",
-        display_name="Claude Sonnet 4", tier="flagship",
-        max_tokens=200000, supports_streaming=True, supports_temperature=True,
-        cost_per_1k_input=0.003, cost_per_1k_output=0.015,
+        provider="anthropic", model_id="claude-opus-5-5",
+        display_name="Claude Opus 5.5", tier="flagship",
+        max_tokens=1000000, supports_streaming=True, supports_temperature=False,
+        cost_per_1k_input=0.004, cost_per_1k_output=0.020,
     ),
     ModelInfo(
-        provider="anthropic", model_id="claude-opus-4-6",
-        display_name="Claude Opus 4.6", tier="flagship",
-        max_tokens=200000, supports_streaming=True, supports_temperature=True,
-        cost_per_1k_input=0.015, cost_per_1k_output=0.075,
+        provider="anthropic", model_id="claude-sonnet-5-5",
+        display_name="Claude Sonnet 5.5", tier="flagship",
+        max_tokens=1000000, supports_streaming=True, supports_temperature=False,
+        cost_per_1k_input=0.002, cost_per_1k_output=0.010,
     ),
     ModelInfo(
-        provider="anthropic", model_id="claude-haiku-4-5-20251001",
-        display_name="Claude Haiku 4.5", tier="efficient",
-        max_tokens=200000, supports_streaming=True, supports_temperature=True,
-        cost_per_1k_input=0.0008, cost_per_1k_output=0.004,
+        provider="anthropic", model_id="claude-haiku-5-5",
+        display_name="Claude Haiku 5.5", tier="efficient",
+        max_tokens=1000000, supports_streaming=True, supports_temperature=False,
+        cost_per_1k_input=0.0001, cost_per_1k_output=0.0005,
     ),
 ]
 
@@ -37,7 +39,7 @@ _MODEL_MAP = {m.model_id: m for m in ANTHROPIC_MODELS}
 class AnthropicProvider(AIProvider):
     """Anthropic Claude API provider."""
 
-    def __init__(self, api_key: str, default_model: str = "claude-sonnet-4-20250514", **kwargs):
+    def __init__(self, api_key: str, default_model: str = "claude-opus-5-5", **kwargs):
         super().__init__(api_key, default_model, **kwargs)
         try:
             import anthropic
@@ -80,14 +82,20 @@ class AnthropicProvider(AIProvider):
         params = {
             "model": model_id,
             "max_tokens": max_tokens,
-            "temperature": temperature,
             "messages": user_messages,
         }
+        # Newer Claude models reject sampling parameters
+        if anthropic_supports_temperature(model_id):
+            params["temperature"] = temperature
         if system_prompt.strip():
             params["system"] = system_prompt.strip()
 
         response = self._client.messages.create(**params)
         latency = (time.perf_counter() - start_time) * 1000
+
+        if response.stop_reason == "refusal":
+            details = getattr(response, "stop_details", None)
+            logger.warning(f"Claude declined the request (category: {getattr(details, 'category', None)})")
 
         content = ""
         for block in response.content:
@@ -145,9 +153,11 @@ class AnthropicProvider(AIProvider):
         params = {
             "model": model_id,
             "max_tokens": max_tokens,
-            "temperature": temperature,
             "messages": user_messages,
         }
+        # Newer Claude models reject sampling parameters
+        if anthropic_supports_temperature(model_id):
+            params["temperature"] = temperature
         if system_prompt.strip():
             params["system"] = system_prompt.strip()
 
@@ -157,7 +167,8 @@ class AnthropicProvider(AIProvider):
 
     def get_model_info(self, model=None):
         model_id = self._resolve_model(model)
-        return _MODEL_MAP.get(model_id, ANTHROPIC_MODELS[0])
+        return find_model("anthropic", model_id) or _MODEL_MAP.get(model_id, ANTHROPIC_MODELS[0])
 
     def list_models(self):
-        return ANTHROPIC_MODELS.copy()
+        from modules.ai.model_registry import get_models
+        return get_models("anthropic", self.api_key)[0]

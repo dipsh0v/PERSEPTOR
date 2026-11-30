@@ -145,7 +145,7 @@ class AppConfig:
             "anthropic": AIProviderConfig(
                 provider="anthropic",
                 api_key=os.environ.get("ANTHROPIC_API_KEY", ""),
-                default_model="claude-sonnet-4-20250514",
+                default_model="claude-opus-5-5",
                 temperature=float(os.environ.get("ANTHROPIC_TEMPERATURE", "0.1")),
             ),
             "google": AIProviderConfig(

@@ -1,23 +1,31 @@
 """
 PERSEPTOR v2.0 - OpenAI Provider
-Supports GPT-4.1, GPT-4o, O-series reasoning models.
+Model list is fetched live from the Models API (modules.ai.model_registry).
 """
 
+import re
 import time
 from typing import List, Optional
 from modules.ai.base_provider import AIProvider, AIResponse, Message, ModelInfo, TokenUsage
+from modules.ai.model_registry import find_model, is_openai_reasoning_model
 from modules.logging_config import get_logger
 
 logger = get_logger("ai.openai")
 
-# O-series models don't accept temperature parameter
-O_SERIES_MODELS = frozenset({
-    "o1", "o1-mini", "o1-preview", "o1-preview-2024-09-12",
-    "o3", "o3-mini", "o3-mini-2024-09-12",
-    "o4", "o4-mini", "o4-mini-2025-04-16",
-})
-
+# Fallback list, used when the live Models API can't be reached (see model_registry)
 OPENAI_MODELS = [
+    ModelInfo(
+        provider="openai", model_id="gpt-5",
+        display_name="GPT-5", tier="flagship",
+        max_tokens=400000, supports_streaming=True, supports_temperature=False,
+        cost_per_1k_input=0.00125, cost_per_1k_output=0.010,
+    ),
+    ModelInfo(
+        provider="openai", model_id="gpt-5-mini",
+        display_name="GPT-5 Mini", tier="efficient",
+        max_tokens=400000, supports_streaming=True, supports_temperature=False,
+        cost_per_1k_input=0.00025, cost_per_1k_output=0.002,
+    ),
     ModelInfo(
         provider="openai", model_id="gpt-4.1-2025-04-14",
         display_name="GPT-4.1", tier="flagship",
@@ -31,26 +39,8 @@ OPENAI_MODELS = [
         cost_per_1k_input=0.0004, cost_per_1k_output=0.0016,
     ),
     ModelInfo(
-        provider="openai", model_id="gpt-4o",
-        display_name="GPT-4o", tier="flagship",
-        max_tokens=128000, supports_streaming=True, supports_temperature=True,
-        cost_per_1k_input=0.0025, cost_per_1k_output=0.01,
-    ),
-    ModelInfo(
-        provider="openai", model_id="gpt-4o-mini",
-        display_name="GPT-4o Mini", tier="efficient",
-        max_tokens=128000, supports_streaming=True, supports_temperature=True,
-        cost_per_1k_input=0.00015, cost_per_1k_output=0.0006,
-    ),
-    ModelInfo(
         provider="openai", model_id="o4-mini-2025-04-16",
         display_name="O4 Mini (Reasoning)", tier="reasoning",
-        max_tokens=128000, supports_streaming=True, supports_temperature=False,
-        cost_per_1k_input=0.0011, cost_per_1k_output=0.0044,
-    ),
-    ModelInfo(
-        provider="openai", model_id="o3-mini",
-        display_name="O3 Mini (Reasoning)", tier="reasoning",
         max_tokens=128000, supports_streaming=True, supports_temperature=False,
         cost_per_1k_input=0.0011, cost_per_1k_output=0.0044,
     ),
@@ -93,16 +83,17 @@ class OpenAIProvider(AIProvider):
 
     def _generate_native(self, messages, model_id, temperature, max_tokens, start_time, **kwargs):
         """Generate using OpenAI native SDK."""
-        is_o_series = model_id in O_SERIES_MODELS
+        is_reasoning = is_openai_reasoning_model(model_id)
+        is_o_series = bool(re.match(r"^o\d", model_id))
 
-        # O-series models: "system" → "developer", drop "assistant" few-shot messages
+        # Reasoning models: "system" → "developer"; o-series also drops "assistant" few-shot messages
         formatted = []
         for m in messages:
             role = m.role
-            if is_o_series:
+            if is_reasoning:
                 if role == "system":
                     role = "developer"
-                elif role == "assistant":
+                elif role == "assistant" and is_o_series:
                     # O-series doesn't support assistant prefill; skip few-shot examples
                     continue
             formatted.append({"role": role, "content": m.content})
@@ -112,9 +103,9 @@ class OpenAIProvider(AIProvider):
             "messages": formatted,
         }
 
-        # O-series reasoning models require max_completion_tokens instead of max_tokens
-        # and don't accept the temperature parameter
-        if is_o_series:
+        # Reasoning models (o-series, GPT-5) require max_completion_tokens instead of
+        # max_tokens and don't accept the temperature parameter
+        if is_reasoning:
             params["max_completion_tokens"] = max_tokens
         else:
             params["max_tokens"] = max_tokens
@@ -166,7 +157,7 @@ class OpenAIProvider(AIProvider):
         from langchain_core.messages import HumanMessage, SystemMessage
 
         params = {"model": model_id, "openai_api_key": self.api_key}
-        if model_id not in O_SERIES_MODELS:
+        if not is_openai_reasoning_model(model_id):
             params["temperature"] = temperature
 
         llm = ChatOpenAI(**params)
@@ -208,7 +199,7 @@ class OpenAIProvider(AIProvider):
         if self._client:
             formatted = [{"role": m.role, "content": m.content} for m in messages]
             params = {"model": model_id, "messages": formatted, "stream": True}
-            if model_id in O_SERIES_MODELS:
+            if is_openai_reasoning_model(model_id):
                 params["max_completion_tokens"] = max_tokens
             else:
                 params["max_tokens"] = max_tokens
@@ -225,7 +216,8 @@ class OpenAIProvider(AIProvider):
 
     def get_model_info(self, model=None):
         model_id = self._resolve_model(model)
-        return _MODEL_MAP.get(model_id, OPENAI_MODELS[0])
+        return find_model("openai", model_id) or _MODEL_MAP.get(model_id, OPENAI_MODELS[0])
 
     def list_models(self):
-        return OPENAI_MODELS.copy()
+        from modules.ai.model_registry import get_models
+        return get_models("openai", self.api_key)[0]
