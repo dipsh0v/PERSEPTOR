@@ -152,7 +152,7 @@ export const analyzeUrlStream = createAsyncThunk(
 
       const body: Record<string, any> = { url };
       if (!sessionToken && apiKey) {
-        body.openai_api_key = apiKey;
+        body.api_key = apiKey;
       }
       body.provider = aiProvider;
       body.model = selectedModel;
@@ -206,7 +206,7 @@ export const analyzePdfStream = createAsyncThunk(
       formData.append('provider', aiProvider);
       formData.append('model', selectedModel);
       if (!sessionToken && apiKey) {
-        formData.append('openai_api_key', apiKey);
+        formData.append('api_key', apiKey);
       }
 
       dispatch(sseStreamStarted(file.name));

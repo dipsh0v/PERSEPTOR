@@ -694,30 +694,30 @@ class RuleConfidenceCalculator:
         return result
 
 class SigmaQA:
-    def __init__(self, openai_api_key: str = "", model_name: str = "gpt-4.1-2025-04-14",
+    def __init__(self, api_key: str = "", model_name: str = "gpt-4.1-2025-04-14",
                  provider: Optional[AIProvider] = None, provider_name: str = "openai"):
         """
         Initialize the Q&A system with multi-provider support.
 
         Args:
-            openai_api_key: API key (legacy support)
+            api_key: API key (legacy support)
             model_name: Model to use for Q&A
             provider: AIProvider instance (preferred)
             provider_name: Provider name ("openai", "anthropic", "google")
         """
-        self.openai_api_key = openai_api_key
+        self.api_key = api_key
         self.model_name = model_name
 
         # Multi-provider support
         if provider is not None:
             self.provider = provider
-        elif openai_api_key:
+        elif api_key:
             # Auto-detect provider from key prefix
-            if openai_api_key.startswith("sk-ant-"):
+            if api_key.startswith("sk-ant-"):
                 provider_name = "anthropic"
-            elif openai_api_key.startswith("AIza"):
+            elif api_key.startswith("AIza"):
                 provider_name = "google"
-            self.provider = get_provider(provider_name, openai_api_key, model_name)
+            self.provider = get_provider(provider_name, api_key, model_name)
         else:
             self.provider = None
 
@@ -1019,7 +1019,7 @@ IMPORTANT: Return ONLY the JSON object. No markdown, no explanations outside JSO
             print_colored("Rule not saved.", "yellow")
 
 def create_qa_system(
-    openai_api_key: str = "",
+    api_key: str = "",
     model_name: str = "gpt-4.1-2025-04-14",
     provider: Optional[AIProvider] = None,
     provider_name: str = "openai",
@@ -1028,7 +1028,7 @@ def create_qa_system(
     Create a new Q&A system instance with multi-provider support.
 
     Args:
-        openai_api_key: API key (legacy support)
+        api_key: API key (legacy support)
         model_name: Model to use
         provider: AIProvider instance (preferred)
         provider_name: Provider name ("openai", "anthropic", "google")
@@ -1037,7 +1037,7 @@ def create_qa_system(
         SigmaQA: A new Q&A system instance
     """
     return SigmaQA(
-        openai_api_key=openai_api_key,
+        api_key=api_key,
         model_name=model_name,
         provider=provider,
         provider_name=provider_name,

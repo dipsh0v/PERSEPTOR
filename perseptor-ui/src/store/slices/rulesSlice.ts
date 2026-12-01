@@ -111,7 +111,7 @@ export const generateRule = createAsyncThunk(
       };
 
       if (!sessionToken && apiKey) {
-        body.openai_api_key = apiKey;
+        body.api_key = apiKey;
       }
 
       const response = await apiClient.post('/api/generate_rule', body, { headers });

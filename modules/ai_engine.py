@@ -105,7 +105,7 @@ def extract_json_from_response(text: str) -> str:
 
 def _resolve_provider(
     provider: Optional[AIProvider] = None,
-    openai_api_key: str = "",
+    api_key: str = "",
     provider_name: str = "openai",
     model_name: Optional[str] = None,
 ) -> AIProvider:
@@ -113,17 +113,17 @@ def _resolve_provider(
     if provider is not None:
         return provider
 
-    if openai_api_key:
-        if openai_api_key.startswith("sk-ant-"):
+    if api_key:
+        if api_key.startswith("sk-ant-"):
             provider_name = "anthropic"
-        elif openai_api_key.startswith("AIza"):
+        elif api_key.startswith("AIza"):
             provider_name = "google"
         else:
             provider_name = "openai"
 
     return get_provider(
         provider_name=provider_name,
-        api_key=openai_api_key,
+        api_key=api_key,
         model=model_name,
     )
 
@@ -135,7 +135,7 @@ def _resolve_provider(
 @with_retry(max_retries=2, base_delay=2.0)
 def summarize_threat_report(
     text: str,
-    openai_api_key: str = "",
+    api_key: str = "",
     model_name: str = None,
     reasoning_effort: str = "high",
     provider: Optional[AIProvider] = None,
@@ -150,7 +150,7 @@ def summarize_threat_report(
             logger.info("Returning cached threat summary")
             return cached
 
-        ai = _resolve_provider(provider, openai_api_key, provider_name, model_name)
+        ai = _resolve_provider(provider, api_key, provider_name, model_name)
 
         messages = [
             Message(role="system", content=PromptTemplates.THREAT_ANALYST_SYSTEM),
@@ -181,7 +181,7 @@ def summarize_threat_report(
 @with_retry(max_retries=2, base_delay=2.0)
 def extract_iocs_ttps_gpt(
     text: str,
-    openai_api_key: str = "",
+    api_key: str = "",
     model_name: str = None,
     reasoning_effort: str = "high",
     provider: Optional[AIProvider] = None,
@@ -196,7 +196,7 @@ def extract_iocs_ttps_gpt(
             logger.info("Returning cached IoC extraction")
             return cached
 
-        ai = _resolve_provider(provider, openai_api_key, provider_name, model_name)
+        ai = _resolve_provider(provider, api_key, provider_name, model_name)
 
         messages = [
             Message(role="system", content=PromptTemplates.IOC_EXTRACTOR_SYSTEM),
@@ -513,7 +513,7 @@ def refine_sigma_queries_with_gpt(
     sigma_yaml: str,
     splunk_queries: list,
     qradar_queries: list,
-    openai_api_key: str = "",
+    api_key: str = "",
     model_name: str = None,
     reasoning_effort: str = "medium",
     provider: Optional[AIProvider] = None,
@@ -521,7 +521,7 @@ def refine_sigma_queries_with_gpt(
 ):
     """Refine Sigma rules and SIEM queries."""
     try:
-        ai = _resolve_provider(provider, openai_api_key, provider_name, model_name)
+        ai = _resolve_provider(provider, api_key, provider_name, model_name)
         splunk_str = "\n".join(splunk_queries) if splunk_queries else "(No Splunk Queries)"
         qradar_str = "\n".join(qradar_queries) if qradar_queries else "(No QRadar Queries)"
 
@@ -568,7 +568,7 @@ QRadar queries:
 def generate_more_sigma_rules_from_article(
     article_text: str,
     images_ocr_text: str,
-    openai_api_key: str = "",
+    api_key: str = "",
     model_name: str = None,
     reasoning_effort: str = "high",
     provider: Optional[AIProvider] = None,
@@ -576,7 +576,7 @@ def generate_more_sigma_rules_from_article(
 ) -> str:
     """Generate Sigma rules with CoT prompting and few-shot examples."""
     try:
-        ai = _resolve_provider(provider, openai_api_key, provider_name, model_name)
+        ai = _resolve_provider(provider, api_key, provider_name, model_name)
 
         messages = [
             Message(role="system", content=PromptTemplates.DETECTION_ENGINEER_SYSTEM),
@@ -614,7 +614,7 @@ def generate_more_sigma_rules_from_article(
 @with_retry(max_retries=2, base_delay=2.0)
 def convert_sigma_to_siem_queries(
     sigma_rules: str,
-    openai_api_key: str = "",
+    api_key: str = "",
     model_name: str = None,
     reasoning_effort: str = "high",
     provider: Optional[AIProvider] = None,
@@ -629,7 +629,7 @@ def convert_sigma_to_siem_queries(
             logger.info("Returning cached SIEM queries")
             return cached
 
-        ai = _resolve_provider(provider, openai_api_key, provider_name, model_name)
+        ai = _resolve_provider(provider, api_key, provider_name, model_name)
 
         messages = [
             Message(role="system", content=PromptTemplates.SIEM_SPECIALIST_SYSTEM),
@@ -680,7 +680,7 @@ def convert_sigma_to_siem_queries(
 def generate_atomic_tests_from_sigma(
     sigma_rules: str,
     threat_context: str = "",
-    openai_api_key: str = "",
+    api_key: str = "",
     model_name: str = None,
     reasoning_effort: str = "high",
     provider: Optional[AIProvider] = None,
@@ -695,7 +695,7 @@ def generate_atomic_tests_from_sigma(
             logger.info("Returning cached atomic tests")
             return cached
 
-        ai = _resolve_provider(provider, openai_api_key, provider_name, model_name)
+        ai = _resolve_provider(provider, api_key, provider_name, model_name)
 
         # Build threat context summary (truncate to avoid token overflow)
         ctx = threat_context[:3000] if threat_context else "No additional threat context available."
@@ -791,7 +791,7 @@ def generate_threat_hunting_queries(
     threat_summary: str,
     ttps_summary: str,
     iocs_summary: str,
-    openai_api_key: str = "",
+    api_key: str = "",
     model_name: str = None,
     reasoning_effort: str = "high",
     provider: Optional[AIProvider] = None,
@@ -806,7 +806,7 @@ def generate_threat_hunting_queries(
             logger.info("Returning cached hunting queries")
             return cached
 
-        ai = _resolve_provider(provider, openai_api_key, provider_name, model_name)
+        ai = _resolve_provider(provider, api_key, provider_name, model_name)
 
         messages = [
             Message(role="system", content=PromptTemplates.THREAT_HUNTING_SYSTEM),

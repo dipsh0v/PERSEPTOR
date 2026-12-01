@@ -56,10 +56,9 @@ class OpenAIProvider(AIProvider):
         super().__init__(api_key, default_model, **kwargs)
         try:
             from openai import OpenAI
-            self._client = OpenAI(api_key=api_key)
         except ImportError:
-            # Fallback to langchain
-            self._client = None
+            raise ImportError("openai package is required. Install with: pip install openai>=1.30.0")
+        self._client = OpenAI(api_key=api_key)
         logger.info(f"OpenAI provider initialized with model: {default_model}")
 
     @property
@@ -77,9 +76,7 @@ class OpenAIProvider(AIProvider):
         model_id = self._resolve_model(model)
         start_time = time.perf_counter()
 
-        if self._client:
-            return self._generate_native(messages, model_id, temperature, max_tokens, start_time, **kwargs)
-        return self._generate_langchain(messages, model_id, temperature, max_tokens, start_time, **kwargs)
+        return self._generate_native(messages, model_id, temperature, max_tokens, start_time, **kwargs)
 
     def _generate_native(self, messages, model_id, temperature, max_tokens, start_time, **kwargs):
         """Generate using OpenAI native SDK."""
@@ -151,68 +148,23 @@ class OpenAIProvider(AIProvider):
             raw_response=response,
         )
 
-    def _generate_langchain(self, messages, model_id, temperature, max_tokens, start_time, **kwargs):
-        """Fallback: generate using LangChain."""
-        from langchain_openai import ChatOpenAI
-        from langchain_core.messages import HumanMessage, SystemMessage
-
-        params = {"model": model_id, "openai_api_key": self.api_key}
-        if not is_openai_reasoning_model(model_id):
-            params["temperature"] = temperature
-
-        llm = ChatOpenAI(**params)
-
-        lc_messages = []
-        for m in messages:
-            if m.role == "system":
-                lc_messages.append(SystemMessage(content=m.content))
-            else:
-                lc_messages.append(HumanMessage(content=m.content))
-
-        response = llm.invoke(lc_messages)
-        latency = (time.perf_counter() - start_time) * 1000
-
-        usage_meta = getattr(response, "response_metadata", {}).get("token_usage", {})
-        usage = TokenUsage(
-            prompt_tokens=usage_meta.get("prompt_tokens", 0),
-            completion_tokens=usage_meta.get("completion_tokens", 0),
-            total_tokens=usage_meta.get("total_tokens", 0),
-        )
-
-        logger.info(
-            f"OpenAI (LangChain) generation complete",
-            extra={"model": model_id, "tokens": usage.total_tokens, "duration_ms": latency},
-        )
-
-        return AIResponse(
-            content=response.content or "",
-            model=model_id,
-            provider="openai",
-            usage=usage,
-            latency_ms=latency,
-        )
 
     def generate_stream(self, messages, model=None, temperature=0.1, max_tokens=16384, **kwargs):
         """Stream response chunks."""
         model_id = self._resolve_model(model)
 
-        if self._client:
-            formatted = [{"role": m.role, "content": m.content} for m in messages]
-            params = {"model": model_id, "messages": formatted, "stream": True}
-            if is_openai_reasoning_model(model_id):
-                params["max_completion_tokens"] = max_tokens
-            else:
-                params["max_tokens"] = max_tokens
-                params["temperature"] = temperature
-
-            stream = self._client.chat.completions.create(**params)
-            for chunk in stream:
-                if chunk.choices and chunk.choices[0].delta.content:
-                    yield chunk.choices[0].delta.content
+        formatted = [{"role": m.role, "content": m.content} for m in messages]
+        params = {"model": model_id, "messages": formatted, "stream": True}
+        if is_openai_reasoning_model(model_id):
+            params["max_completion_tokens"] = max_tokens
         else:
-            # Fallback: no streaming, return full response
-            response = self.generate(messages, model_id, temperature, max_tokens, **kwargs)
-            yield response.content
+            params["max_tokens"] = max_tokens
+            params["temperature"] = temperature
+
+        stream = self._client.chat.completions.create(**params)
+        for chunk in stream:
+            if chunk.choices and chunk.choices[0].delta.content:
+                yield chunk.choices[0].delta.content
 
     def get_model_info(self, model=None):
         model_id = self._resolve_model(model)
