@@ -297,7 +297,8 @@ function sentenceCase(s: string): string {
  */
 export function leadSplit(text: string, restMax = 320): [string, string] {
   const clean = text.replace(/\s+/g, ' ').trim();
-  const m = clean.match(/^(.{20,280}?[.!?])\s+(.*)$/);
+  // At least ~10 characters before the stop, so "e.g." or "Inc." near the start do not end the lead.
+  const m = clean.match(/^(.{10,280}?[.!?])\s+(.*)$/);
   const [first, rest] = m ? [m[1], m[2]] : [clean.slice(0, 280), clean.slice(280)];
   if (rest.length <= restMax) return [first, rest];
   const cut = rest.slice(0, restMax);

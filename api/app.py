@@ -1425,13 +1425,18 @@ if __name__ == '__main__':
     logger.info(f"Starting {config.app_name} v{config.version}")
     logger.info(f"Default AI provider: {config.default_provider}, model: {config.default_model}")
 
-    # CRITICAL: Disable reloader to prevent crashes during long-running analysis.
-    # Torch/easyocr imports trigger thousands of file-watch events that cause
-    # the watchdog reloader to restart Flask mid-request → ECONNRESET on frontend.
-    # debug=True still gives detailed error pages, just no auto-reload.
+    # The Werkzeug debugger runs arbitrary code from the browser, so it is only
+    # allowed when the server listens on loopback.
+    debug = config.debug
+    if debug and config.host not in ("127.0.0.1", "localhost", "::1"):
+        logger.warning(f"FLASK_DEBUG ignored: the debugger is never exposed on {config.host}")
+        debug = False
+
+    # The reloader stays off: file-watch events during long analyses restart
+    # Flask mid-request and drop the frontend's stream.
     app.run(
         host=config.host,
-        debug=True,
+        debug=debug,
         port=config.port,
         use_reloader=False,
     )

@@ -31,7 +31,7 @@ check_env_var() {
 echo "=== Backend Container Environment Variables ==="
 check_env_var "BACKEND_HOST" "0.0.0.0"
 check_env_var "BACKEND_PORT" "5000"
-check_env_var "FLASK_ENV" "development"
+check_env_var "FLASK_DEBUG" "0"
 check_env_var "TESSERACT_CMD" "/usr/bin/tesseract"
 check_env_var "CHROME_BIN" "/usr/bin/chromium"
 check_env_var "CHROMEDRIVER_PATH" "/usr/bin/chromedriver"

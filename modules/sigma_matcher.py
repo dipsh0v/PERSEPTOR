@@ -293,6 +293,8 @@ _corpus_root: Optional[str] = None
 
 
 def _cache_path(root: str) -> str:
+    if os.environ.get("SIGMA_INDEX_PATH"):
+        return os.environ["SIGMA_INDEX_PATH"]
     data_dir = os.environ.get("DATABASE_PATH", "./data/perseptor.db")
     return os.path.join(os.path.dirname(os.path.abspath(data_dir)) or ".", "sigma_index.pickle")
 

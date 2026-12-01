@@ -89,7 +89,7 @@ cp .env.example .env
 | `GOOGLE_API_KEY` | *(empty)* | Google AI API key |
 | `DEFAULT_AI_PROVIDER` | `openai` | Default AI provider |
 | `DEFAULT_MODEL` | `gpt-4.1-2025-04-14` | Default AI model |
-| `FLASK_ENV` | `development` | Flask environment |
+| `FLASK_DEBUG` | `0` | `1` enables the debugger (ignored unless bound to loopback) |
 | `SECRET_KEY` | `change-me-in-production` | Session encryption key |
 | `LOG_LEVEL` | `INFO` | Logging level (DEBUG/INFO/WARNING/ERROR) |
 | `RATE_LIMIT_PER_MINUTE` | `60` | API rate limit |

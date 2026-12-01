@@ -10,7 +10,7 @@ services:
     expose:
       - "5000"
     environment:
-      - FLASK_ENV=${FLASK_ENV:-development}
+      - FLASK_DEBUG=0
       - FLASK_APP=app.py
       - BACKEND_HOST=0.0.0.0
       - BACKEND_PORT=5000

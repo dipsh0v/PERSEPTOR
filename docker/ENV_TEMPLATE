@@ -15,7 +15,7 @@ DEFAULT_AI_PROVIDER=openai
 DEFAULT_MODEL=gpt-4.1-2025-04-14
 
 # --- Application ---
-FLASK_ENV=development
+FLASK_DEBUG=0
 SECRET_KEY=change-this-to-a-random-string
 
 # --- Security ---
