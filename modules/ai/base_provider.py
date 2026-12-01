@@ -5,7 +5,7 @@ Defines the interface that all AI providers must implement.
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import List, Optional, AsyncIterator, Dict, Any
+from typing import List, Optional, Any
 
 
 @dataclass

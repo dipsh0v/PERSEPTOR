@@ -5,7 +5,7 @@ Creates and caches provider instances based on configuration.
 
 import threading
 from typing import Optional, Dict, List
-from modules.ai.base_provider import AIProvider, ModelInfo
+from modules.ai.base_provider import AIProvider
 from modules.logging_config import get_logger
 
 logger = get_logger("ai.factory")
@@ -143,8 +143,3 @@ def get_available_providers(
     return providers
 
 
-def clear_cache():
-    """Clear the provider cache."""
-    global _provider_cache
-    _provider_cache.clear()
-    logger.info("Provider cache cleared")

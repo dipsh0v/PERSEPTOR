@@ -5,7 +5,7 @@ Validates and repairs AI output to ensure structural correctness.
 
 import json
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 from modules.logging_config import get_logger
 
 logger = get_logger("output_validator")
@@ -265,50 +265,6 @@ class OutputValidator:
                     if subfield not in data[platform]:
                         data[platform][subfield] = ""
                         warnings.append(f"Missing '{platform}.{subfield}'")
-
-        is_valid = len(warnings) == 0
-        return is_valid, data, warnings
-
-    @classmethod
-    def validate_rule_response(cls, data: dict) -> Tuple[bool, dict, List[str]]:
-        """Validate rule generation response."""
-        warnings = []
-
-        for field, field_type in cls.RULE_RESPONSE_FIELDS.items():
-            if field not in data:
-                warnings.append(f"Missing field '{field}', added default")
-                if field_type == str:
-                    data[field] = ""
-                elif field_type == list:
-                    data[field] = []
-                elif field_type == dict:
-                    data[field] = {}
-                elif field_type in ((int, float),):
-                    data[field] = 0.0
-
-        # Validate confidence score range
-        if "confidence_score" in data:
-            score = data["confidence_score"]
-            if isinstance(score, (int, float)):
-                if score > 1:
-                    data["confidence_score"] = score / 100.0
-                data["confidence_score"] = max(0.0, min(1.0, data["confidence_score"]))
-            else:
-                data["confidence_score"] = 0.5
-                warnings.append("Invalid confidence_score type, defaulted to 0.5")
-
-        # Validate component scores
-        if "component_scores" in data and isinstance(data["component_scores"], dict):
-            for key in ["detection_quality", "false_positive_risk", "coverage", "maintainability"]:
-                if key not in data["component_scores"]:
-                    data["component_scores"][key] = 0.5
-                    warnings.append(f"Missing component_score '{key}'")
-                else:
-                    val = data["component_scores"][key]
-                    if isinstance(val, (int, float)):
-                        if val > 1:
-                            data["component_scores"][key] = val / 100.0
-                        data["component_scores"][key] = max(0.0, min(1.0, data["component_scores"][key]))
 
         is_valid = len(warnings) == 0
         return is_valid, data, warnings

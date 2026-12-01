@@ -7,7 +7,6 @@ import axios, { AxiosInstance, AxiosError, InternalAxiosRequestConfig } from 'ax
 
 // ─── Configuration ──────────────────────────────────────────────────────────
 
-const API_URL = '/api';
 const MAX_RETRIES = 2;
 const RETRY_DELAY_MS = 1000;
 
@@ -143,16 +142,6 @@ export interface HuntingQueries {
   qradar?: HuntingPlatformQuery;
   elastic?: HuntingPlatformQuery;
   sentinel?: HuntingPlatformQuery;
-}
-
-export interface AnalysisData {
-  threat_summary: string;
-  iocs: string[];
-  ttps: TTP[];
-  threat_actors: string[];
-  tools_or_malware: string[];
-  sigma_matches: SigmaMatch[];
-  generated_sigma_rules: string[];
 }
 
 export interface TTP {
@@ -315,13 +304,3 @@ export interface RuleResponse {
   maturity?: Maturity;
 }
 
-export interface RuleAnalysis {
-  quality: number;
-  mitreMapping: string[];
-  falsePositiveRisk: number;
-  suggestions: string[];
-  testResults: {
-    passed: boolean;
-    details: string;
-  }[];
-}

@@ -4,11 +4,10 @@ Input validation, output sanitization, SSRF prevention, rate limiting helpers.
 """
 
 import re
-import html
 import ipaddress
 import socket
 from urllib.parse import urlparse
-from typing import Optional, Tuple
+from typing import Tuple
 from modules.logging_config import get_logger
 
 logger = get_logger("security")
@@ -142,25 +141,7 @@ def validate_prompt(prompt: str) -> Tuple[bool, str]:
     return True, ""
 
 
-def validate_text_input(text: str, field_name: str = "input") -> Tuple[bool, str]:
-    """Validate generic text input."""
-    if not isinstance(text, str):
-        return False, f"{field_name} must be a string"
-
-    if len(text) > MAX_TEXT_LENGTH:
-        return False, f"{field_name} exceeds maximum length of {MAX_TEXT_LENGTH} characters"
-
-    return True, ""
-
-
 # ─── Output Sanitization ─────────────────────────────────────────────────────
-
-def sanitize_html(text: str) -> str:
-    """Sanitize text to prevent XSS in HTML context."""
-    if not isinstance(text, str):
-        return str(text)
-    return html.escape(text, quote=True)
-
 
 def sanitize_for_json(obj):
     """Recursively sanitize an object for safe JSON output."""
@@ -179,34 +160,7 @@ def sanitize_for_json(obj):
         return str(obj)
 
 
-def sanitize_filename(filename: str) -> str:
-    """Sanitize a filename to prevent path traversal."""
-    # Remove path separators and null bytes
-    sanitized = re.sub(r'[/\\:\x00]', '', filename)
-    # Remove leading dots (prevent hidden files)
-    sanitized = sanitized.lstrip('.')
-    # Limit length
-    sanitized = sanitized[:255]
-    return sanitized or "unnamed"
-
-
 # ─── Request Validation ──────────────────────────────────────────────────────
-
-def validate_content_type(content_type: Optional[str], expected: str = "application/json") -> bool:
-    """Validate that the Content-Type header matches expected type."""
-    if not content_type:
-        return False
-    return expected.lower() in content_type.lower()
-
-
-def check_request_size(content_length: Optional[int], max_size: int = 10 * 1024 * 1024) -> Tuple[bool, str]:
-    """Check if request body size is within limits (default 10MB)."""
-    if content_length is None:
-        return True, ""
-    if content_length > max_size:
-        return False, f"Request body exceeds maximum size of {max_size // 1024 // 1024}MB"
-    return True, ""
-
 
 # ─── Security Headers ────────────────────────────────────────────────────────
 

@@ -33,7 +33,7 @@ const initialState: ReportsState = {
 
 export const fetchReports = createAsyncThunk(
   'reports/fetchReports',
-  async (_, { getState, rejectWithValue }) => {
+  async (_, { rejectWithValue }) => {
     try {
       const response = await apiClient.get('/api/reports');
       return (response.data.reports || []) as ReportEntry[];

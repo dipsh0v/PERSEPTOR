@@ -6,7 +6,7 @@ Handles rate limits, transient errors, and provider-specific error codes.
 import time
 import random
 import functools
-from typing import Callable, Optional, Tuple, Type
+from typing import Callable, Tuple, Type
 from modules.logging_config import get_logger
 
 logger = get_logger("ai.retry")
@@ -42,7 +42,6 @@ class ModelNotFoundError(AIError):
 def classify_error(error: Exception, provider: str = "") -> AIError:
     """Classify provider-specific errors into standard AIError types."""
     err_str = str(error).lower()
-    err_type = type(error).__name__.lower()
 
     # Rate limit detection
     if any(k in err_str for k in ["rate limit", "429", "too many requests", "quota"]):

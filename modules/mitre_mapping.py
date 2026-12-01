@@ -3,7 +3,7 @@ PERSEPTOR v2.0 - MITRE ATT&CK Mapping Module
 Maps IoCs and TTPs to MITRE ATT&CK framework techniques.
 """
 
-from typing import List, Dict, Optional
+from typing import List, Dict
 from modules.logging_config import get_logger
 
 logger = get_logger("mitre_mapping")
@@ -267,20 +267,3 @@ def get_tactic_summary(techniques: List[Dict]) -> Dict[str, int]:
     return summary
 
 
-def get_kill_chain_phase(tactic: str) -> int:
-    """Get the kill chain phase number for a tactic (for ordering)."""
-    phase_order = {
-        "initial_access": 1,
-        "execution": 2,
-        "persistence": 3,
-        "privilege_escalation": 4,
-        "defense_evasion": 5,
-        "credential_access": 6,
-        "discovery": 7,
-        "lateral_movement": 8,
-        "collection": 9,
-        "command_and_control": 10,
-        "exfiltration": 11,
-        "impact": 12,
-    }
-    return phase_order.get(tactic, 99)

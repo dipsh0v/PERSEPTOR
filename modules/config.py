@@ -5,7 +5,7 @@ All application settings, AI provider configs, and environment defaults.
 
 import os
 from dataclasses import dataclass, field
-from typing import Optional, Dict, List
+from typing import List
 from dotenv import load_dotenv
 
 # Load .env file from project root
@@ -21,42 +21,12 @@ class AIProviderConfig:
     default_model: str = ""
     temperature: float = 0.1
     max_tokens: int = 4096
-    reasoning_effort: str = "high"
-
-    # Provider-specific model catalogs
-    PROVIDER_MODELS: Dict[str, List[Dict[str, str]]] = field(default_factory=lambda: {
-        "openai": [
-            {"id": "gpt-4.1-2025-04-14", "name": "GPT-4.1", "tier": "flagship"},
-            {"id": "gpt-4.1-mini-2025-04-14", "name": "GPT-4.1 Mini", "tier": "efficient"},
-            {"id": "gpt-4o", "name": "GPT-4o", "tier": "flagship"},
-            {"id": "gpt-4o-mini", "name": "GPT-4o Mini", "tier": "efficient"},
-            {"id": "o4-mini-2025-04-16", "name": "O4 Mini (Reasoning)", "tier": "reasoning"},
-            {"id": "o3-mini", "name": "O3 Mini (Reasoning)", "tier": "reasoning"},
-        ],
-        "anthropic": [
-            {"id": "claude-sonnet-4-20250514", "name": "Claude Sonnet 4", "tier": "flagship"},
-            {"id": "claude-opus-4-6", "name": "Claude Opus 4.6", "tier": "flagship"},
-            {"id": "claude-haiku-4-5-20251001", "name": "Claude Haiku 4.5", "tier": "efficient"},
-        ],
-        "google": [
-            {"id": "gemini-2.5-pro", "name": "Gemini 2.5 Pro", "tier": "flagship"},
-            {"id": "gemini-2.5-flash", "name": "Gemini 2.5 Flash", "tier": "efficient"},
-            {"id": "gemini-2.0-flash", "name": "Gemini 2.0 Flash", "tier": "efficient"},
-        ],
-    })
-
-    # O-series models that don't accept temperature
-    O_SERIES_MODELS = frozenset({
-        "o1", "o1-mini", "o1-preview", "o3", "o3-mini", "o4", "o4-mini",
-        "o1-preview-2024-09-12", "o3-mini-2024-09-12", "o4-mini-2025-04-16"
-    })
 
 
 @dataclass
 class DatabaseConfig:
     """Database configuration."""
     path: str = ""
-    journal_mode: str = "WAL"
     busy_timeout: int = 5000
 
     def __post_init__(self):
@@ -70,7 +40,6 @@ class CacheConfig:
     enabled: bool = True
     max_size: int = 100
     default_ttl: int = 3600  # seconds
-    redis_url: str = ""
 
 
 @dataclass
@@ -161,7 +130,6 @@ class AppConfig:
         # Database
         self.database = DatabaseConfig(
             path=os.environ.get("DATABASE_PATH", ""),
-            journal_mode=os.environ.get("DB_JOURNAL_MODE", "WAL"),
         )
 
         # Cache
@@ -169,7 +137,6 @@ class AppConfig:
             enabled=os.environ.get("CACHE_ENABLED", "true").lower() == "true",
             max_size=int(os.environ.get("CACHE_MAX_SIZE", "100")),
             default_ttl=int(os.environ.get("CACHE_TTL", "3600")),
-            redis_url=os.environ.get("REDIS_URL", ""),
         )
 
         # Security
@@ -188,44 +155,6 @@ class AppConfig:
             format=os.environ.get("LOG_FORMAT", "json"),
             file_path=os.environ.get("LOG_FILE_PATH", ""),
         )
-
-        # OCR
-        self.tesseract_cmd = os.environ.get("TESSERACT_CMD", "/usr/bin/tesseract")
-        self.ocr_engine = os.environ.get("OCR_ENGINE", "tesseract")  # "tesseract" or "easyocr"
-
-        # Sigma Rules
-        self.sigma_rules_dir = os.environ.get(
-            "SIGMA_RULES_DIR",
-            os.path.join(_project_root, "Global_Sigma_Rules")
-        )
-        self.sigma_rule_author = os.environ.get("SIGMA_RULE_AUTHOR", "PERSEPTOR")
-
-    def get_provider_config(self, provider: str) -> AIProviderConfig:
-        """Get configuration for a specific AI provider."""
-        return self.ai_providers.get(provider, self.ai_providers[self.default_provider])
-
-    def get_available_models(self) -> Dict[str, List[Dict[str, str]]]:
-        """Get all available models organized by provider."""
-        return AIProviderConfig.PROVIDER_MODELS
-
-    def get_models_for_provider(self, provider: str) -> List[Dict[str, str]]:
-        """Get available models for a specific provider."""
-        return AIProviderConfig.PROVIDER_MODELS.get(provider, [])
-
-    def to_dict(self) -> dict:
-        """Return safe (no secrets) config summary."""
-        return {
-            "app_name": self.app_name,
-            "version": self.version,
-            "debug": self.debug,
-            "default_provider": self.default_provider,
-            "default_model": self.default_model,
-            "available_providers": list(self.ai_providers.keys()),
-            "database_path": self.database.path,
-            "cache_enabled": self.cache.enabled,
-            "log_level": self.logging.level,
-            "sigma_rules_dir": self.sigma_rules_dir,
-        }
 
 
 # Global config instance

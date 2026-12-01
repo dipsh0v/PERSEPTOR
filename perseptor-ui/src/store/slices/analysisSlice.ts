@@ -55,7 +55,6 @@ const initialState: AnalysisState = {
 async function readSSEStream(
   response: Response,
   dispatch: any,
-  signal: AbortSignal,
 ): Promise<AnalysisResult> {
   const reader = response.body?.getReader();
   if (!reader) {
@@ -171,7 +170,7 @@ export const analyzeUrlStream = createAsyncThunk(
         throw new Error(errData.error || `HTTP ${response.status}`);
       }
 
-      return await readSSEStream(response, dispatch, abortController.signal);
+      return await readSSEStream(response, dispatch);
     } catch (error: any) {
       if (error.name === 'AbortError') {
         return rejectWithValue('Analysis cancelled');
@@ -223,7 +222,7 @@ export const analyzePdfStream = createAsyncThunk(
         throw new Error(errData.error || `HTTP ${response.status}`);
       }
 
-      return await readSSEStream(response, dispatch, abortController.signal);
+      return await readSSEStream(response, dispatch);
     } catch (error: any) {
       if (error.name === 'AbortError') {
         return rejectWithValue('Analysis cancelled');

@@ -509,62 +509,6 @@ def extract_iocs_ttps_gpt(
 ################################################################################
 
 @with_retry(max_retries=2, base_delay=2.0)
-def refine_sigma_queries_with_gpt(
-    sigma_yaml: str,
-    splunk_queries: list,
-    qradar_queries: list,
-    api_key: str = "",
-    model_name: str = None,
-    reasoning_effort: str = "medium",
-    provider: Optional[AIProvider] = None,
-    provider_name: str = "openai",
-):
-    """Refine Sigma rules and SIEM queries."""
-    try:
-        ai = _resolve_provider(provider, api_key, provider_name, model_name)
-        splunk_str = "\n".join(splunk_queries) if splunk_queries else "(No Splunk Queries)"
-        qradar_str = "\n".join(qradar_queries) if qradar_queries else "(No QRadar Queries)"
-
-        messages = [
-            Message(role="system", content=PromptTemplates.SIEM_SPECIALIST_SYSTEM),
-            Message(role="user", content=f"""Review and refine the following detection rules and queries.
-
-REFINEMENT GOALS:
-1. Fix any syntax errors in the Sigma rule
-2. Optimize Splunk queries for search performance
-3. Ensure QRadar AQL uses correct property names
-4. Add missing detection fields or conditions
-5. Reduce false positive potential
-
-Output in plain text with these sections:
-1) Refined Sigma Rule (valid YAML)
-2) Refined Splunk Queries (valid SPL)
-3) Refined QRadar Queries (valid AQL)
-
-Sigma YAML:
-{sigma_yaml}
-
-Splunk queries:
-{splunk_str}
-
-QRadar queries:
-{qradar_str}"""),
-        ]
-
-        response = ai.generate(messages, temperature=0.1)
-        _track_usage(response, "mitre_mapping")
-        return response.content.strip()
-
-    except Exception as e:
-        logger.error(f"Error refining queries: {e}", exc_info=True)
-        return "Error refining output."
-
-
-################################################################################
-# Generate Sigma Rules (CoT + Few-Shot)
-################################################################################
-
-@with_retry(max_retries=2, base_delay=2.0)
 def generate_more_sigma_rules_from_article(
     article_text: str,
     images_ocr_text: str,

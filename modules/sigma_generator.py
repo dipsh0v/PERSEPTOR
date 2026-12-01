@@ -7,7 +7,7 @@ import yaml
 import uuid
 import re
 from datetime import datetime
-from typing import List, Dict, Optional
+from typing import List
 from modules.logging_config import get_logger
 
 logger = get_logger("sigma_generator")
@@ -302,62 +302,3 @@ def sigma_rules_to_yaml(rules: List[dict]) -> str:
 
 # ─── Legacy Compatibility ─────────────────────────────────────────────────────
 
-def generate_sigma_rules_for_commands(
-    malicious_cmds: list,
-    gpt_title: str = "",
-    gpt_description: str = "",
-    article_url: str = "",
-):
-    """
-    Legacy-compatible wrapper. Returns (rules_list, yaml_string).
-    """
-    analysis_data = {
-        "indicators_of_compromise": {
-            "malicious_commands": malicious_cmds or [],
-        }
-    }
-    rules = generate_sigma_rules_for_analysis(
-        analysis_data, article_url, gpt_title, gpt_description
-    )
-    yaml_str = sigma_rules_to_yaml(rules)
-    return rules, yaml_str
-
-
-def generate_splunk_and_qradar_queries(analysis_data: dict):
-    """Legacy function - builds basic Splunk/QRadar queries from IoCs."""
-    splunk_queries = []
-    qradar_queries = []
-
-    iocs = analysis_data.get("indicators_of_compromise", {})
-    malicious_cmds = iocs.get("malicious_commands", [])
-    suspicious_processes = iocs.get("process_names", [])
-
-    or_terms_splunk = []
-    or_terms_qradar = []
-
-    for cmd in malicious_cmds:
-        safe_cmd = cmd.replace('"', '\\"')
-        or_terms_splunk.append(f'CommandLine="*{safe_cmd}*"')
-        or_terms_qradar.append(f'UTF8(payload) LIKE "%{safe_cmd}%"')
-
-    for proc in suspicious_processes:
-        safe_proc = proc.replace('"', '\\"')
-        or_terms_splunk.append(f'(Image="*{safe_proc}*" OR ParentImage="*{safe_proc}*")')
-        or_terms_qradar.append(f'UTF8(payload) LIKE "%{safe_proc}%"')
-
-    if or_terms_splunk:
-        splunk_q = (
-            'index=wineventlog (EventID=4688 OR EventCode=1) '
-            f'({ " OR ".join(or_terms_splunk) })'
-        )
-        splunk_queries.append(splunk_q)
-
-    if or_terms_qradar:
-        qradar_q = (
-            'SELECT * FROM events '
-            'WHERE (EventID=4688 OR EventCode=1) AND '
-            f'({ " OR ".join(or_terms_qradar) })'
-        )
-        qradar_queries.append(qradar_q)
-
-    return splunk_queries, qradar_queries

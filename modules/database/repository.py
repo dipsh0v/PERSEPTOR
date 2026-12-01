@@ -417,23 +417,3 @@ class TokenUsageRepository:
         finally:
             conn.close()
 
-    @staticmethod
-    def get_usage_by_provider(session_id: Optional[str] = None) -> List[Dict]:
-        """Get usage breakdown by provider."""
-        conn = get_db_connection()
-        try:
-            query = """SELECT provider, model,
-                        COUNT(*) as requests,
-                        SUM(total_tokens) as total_tokens,
-                        AVG(latency_ms) as avg_latency
-                       FROM token_usage"""
-            params = ()
-            if session_id:
-                query += " WHERE session_id = ?"
-                params = (session_id,)
-            query += " GROUP BY provider, model ORDER BY requests DESC"
-
-            rows = conn.execute(query, params).fetchall()
-            return [dict(r) for r in rows]
-        finally:
-            conn.close()

@@ -9,7 +9,6 @@ import json
 import os
 import time
 import uuid
-import functools
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -144,57 +143,6 @@ def setup_logging(
 def get_logger(name: str) -> logging.Logger:
     """Get a child logger under the perseptor namespace."""
     return logging.getLogger(f"perseptor.{name}")
-
-
-def performance_timer(func):
-    """Decorator to measure and log function execution time."""
-
-    @functools.wraps(func)
-    def wrapper(*args, **kwargs):
-        logger = get_logger(func.__module__ or "timer")
-        start = time.perf_counter()
-
-        try:
-            result = func(*args, **kwargs)
-            elapsed_ms = (time.perf_counter() - start) * 1000
-            logger.info(
-                f"{func.__name__} completed",
-                extra={"duration_ms": elapsed_ms},
-            )
-            return result
-        except Exception as e:
-            elapsed_ms = (time.perf_counter() - start) * 1000
-            logger.error(
-                f"{func.__name__} failed: {e}",
-                extra={"duration_ms": elapsed_ms},
-                exc_info=True,
-            )
-            raise
-
-    return wrapper
-
-
-async def async_performance_timer_wrapper(func, *args, **kwargs):
-    """Async version of performance timer."""
-    logger = get_logger(func.__module__ or "timer")
-    start = time.perf_counter()
-
-    try:
-        result = await func(*args, **kwargs)
-        elapsed_ms = (time.perf_counter() - start) * 1000
-        logger.info(
-            f"{func.__name__} completed",
-            extra={"duration_ms": elapsed_ms},
-        )
-        return result
-    except Exception as e:
-        elapsed_ms = (time.perf_counter() - start) * 1000
-        logger.error(
-            f"{func.__name__} failed: {e}",
-            extra={"duration_ms": elapsed_ms},
-            exc_info=True,
-        )
-        raise
 
 
 def generate_request_id() -> str:

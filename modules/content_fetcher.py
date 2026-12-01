@@ -13,7 +13,7 @@ from PIL import Image
 from bs4 import BeautifulSoup
 from urllib.parse import urljoin
 from pypdf import PdfReader
-from typing import List, Optional
+from typing import List
 from modules.logging_config import get_logger
 
 logger = get_logger("content_fetcher")
@@ -340,21 +340,6 @@ def extract_text_from_images(image_urls: List[str], max_images: int = 30) -> str
 
 
 # ─── PDF Processing ──────────────────────────────────────────────────────────
-
-def extract_text_from_pdf(pdf_path: str) -> str:
-    """Extract text from a local PDF file."""
-    text = ""
-    try:
-        reader = PdfReader(pdf_path)
-        for page in reader.pages:
-            page_text = page.extract_text()
-            if page_text:
-                text += page_text + "\n"
-        logger.info(f"Extracted text from PDF: {pdf_path} ({len(reader.pages)} pages)")
-    except Exception as e:
-        logger.error(f"Error processing PDF {pdf_path}: {e}")
-    return text
-
 
 def extract_text_from_pdf_bytes(pdf_bytes: bytes) -> str:
     """Extract text from PDF bytes (for upload support)."""

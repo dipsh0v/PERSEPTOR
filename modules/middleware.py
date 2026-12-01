@@ -7,7 +7,7 @@ import time
 from collections import defaultdict
 from threading import Lock
 from functools import wraps
-from flask import request, jsonify, g
+from flask import request, jsonify
 from modules.config import config
 from modules.logging_config import get_logger
 
@@ -116,19 +116,3 @@ def validate_json_content_type(f):
     return decorated_function
 
 
-def validate_request_size(max_mb: int = None):
-    """Validate request body size."""
-    if max_mb is None:
-        max_mb = config.security.max_upload_size_mb
-
-    def decorator(f):
-        @wraps(f)
-        def decorated_function(*args, **kwargs):
-            content_length = request.content_length
-            if content_length and content_length > max_mb * 1024 * 1024:
-                return jsonify({
-                    "error": f"Request too large. Maximum size: {max_mb}MB"
-                }), 413
-            return f(*args, **kwargs)
-        return decorated_function
-    return decorator

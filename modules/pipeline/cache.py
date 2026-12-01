@@ -66,14 +66,6 @@ class ResponseCache:
                     logger.debug(f"Cache evicted key {evicted_key[:8]}...")
                 self._cache[key] = {"value": value, "timestamp": time.time()}
 
-    def invalidate(self, key: str) -> bool:
-        """Remove a specific key from cache."""
-        with self._lock:
-            if key in self._cache:
-                del self._cache[key]
-                return True
-            return False
-
     def clear(self) -> int:
         """Clear all cached entries. Returns count of cleared entries."""
         with self._lock:
@@ -81,20 +73,6 @@ class ResponseCache:
             self._cache.clear()
             logger.info(f"Cache cleared: {count} entries removed")
             return count
-
-    def stats(self) -> dict:
-        """Return cache statistics."""
-        with self._lock:
-            total = self._hit_count + self._miss_count
-            return {
-                "size": len(self._cache),
-                "max_size": self._max_size,
-                "ttl_seconds": self._ttl,
-                "hits": self._hit_count,
-                "misses": self._miss_count,
-                "hit_rate": self._hit_count / total if total > 0 else 0,
-            }
-
 
 # Global cache instance
 _response_cache = None

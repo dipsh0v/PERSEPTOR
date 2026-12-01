@@ -55,6 +55,3 @@ export function passStatuses(events: SSEEvent[], finished: boolean, failed: bool
   });
 }
 
-export function currentMessage(events: SSEEvent[]): string {
-  return events.length ? events[events.length - 1].message : '';
-}
