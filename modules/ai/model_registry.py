@@ -1,6 +1,6 @@
 """
 PERSEPTOR v2.1 - Live Model Registry
-Fetches the current model lists from the OpenAI and Anthropic Models APIs so the
+Fetches the current model lists from the OpenAI, Anthropic and Gemini Models APIs so the
 model picker always shows the newest models without code changes.
 
 Lists are cached per (provider, api key) for MODEL_LIST_TTL seconds (default 6h).
@@ -55,6 +55,10 @@ _PRICES: Dict[str, Tuple[float, float]] = {
     "o4-mini": (0.0011, 0.0044),
     "o3-mini": (0.0011, 0.0044),
     "o3": (0.002, 0.008),
+    # Google
+    "gemini-2.5-pro": (0.00125, 0.010),
+    "gemini-2.5-flash": (0.0003, 0.0025),
+    "gemini-2.5-flash-lite": (0.0001, 0.0004),
 }
 
 
@@ -177,7 +181,61 @@ def _fetch_anthropic(api_key: str) -> List[ModelInfo]:
     return models
 
 
-_FETCHERS = {"openai": _fetch_openai, "anthropic": _fetch_anthropic}
+# ─── Google ─────────────────────────────────────────────────────────────────
+
+_GEMINI_EXCLUDE = (
+    "embedding", "tts", "image", "live", "audio", "computer-use", "robotics", "aqa", "gemma", "nano", "thinking", "latest",
+)
+# Pinned builds and dated previews of a model that is also listed under its plain name.
+_GEMINI_VARIANT = re.compile(r"^-(\d{3}|latest|(preview|exp)(-\d{2}){1,3}(-\d{4})?)$")
+_GEMINI_VERSION = re.compile(r"^gemini-(\d+(?:\.\d+)?)")
+MAX_GEMINI_MODELS = 10
+
+
+def _gemini_rank(model_id: str) -> tuple:
+    """Newest version first, then Pro > Flash > Flash-Lite, then stable before preview."""
+    m = _GEMINI_VERSION.match(model_id)
+    version = float(m.group(1)) if m else 0.0
+    size = 2 if "-pro" in model_id else 0 if "lite" in model_id else 1
+    return (-version, -size, "preview" in model_id or "exp" in model_id, model_id)
+
+
+def _pick_gemini(ids: List[str]) -> List[str]:
+    """Chat-capable Gemini ids, without pinned/dated duplicates, best first."""
+    ids = [i for i in ids if i.startswith("gemini-") and not any(x in i for x in _GEMINI_EXCLUDE)]
+    plain = set(ids)
+    keep = [
+        i for i in ids
+        if not any(i.startswith(base) and _GEMINI_VARIANT.match(i[len(base):]) for base in plain if base != i)
+    ]
+    return sorted(keep, key=_gemini_rank)[:MAX_GEMINI_MODELS]
+
+
+def _fetch_google(api_key: str) -> List[ModelInfo]:
+    from google import genai
+
+    client = genai.Client(api_key=api_key, http_options={"timeout": 15_000})
+    found = {
+        (m.name or "").removeprefix("models/"): m
+        for m in client.models.list()
+        if "generateContent" in (m.supported_actions or [])
+    }
+    models = []
+    for model_id in _pick_gemini(list(found)):
+        m = found[model_id]
+        cost_in, cost_out = _price_for(model_id)
+        models.append(ModelInfo(
+            provider="google", model_id=model_id,
+            display_name=m.display_name or model_id,
+            tier="flagship" if "-pro" in model_id else "efficient",
+            max_tokens=m.input_token_limit or 1000000,
+            supports_streaming=True, supports_temperature=True,
+            cost_per_1k_input=cost_in, cost_per_1k_output=cost_out,
+        ))
+    return models
+
+
+_FETCHERS = {"openai": _fetch_openai, "anthropic": _fetch_anthropic, "google": _fetch_google}
 
 
 def _static_models(provider: str) -> List[ModelInfo]:

@@ -25,7 +25,7 @@ export const store = configureStore({
         ignoredPaths: ['analysis.result.raw_response'],
       },
     }).concat(persistMiddleware),
-  devTools: process.env.NODE_ENV !== 'production',
+  devTools: !import.meta.env.PROD,
 });
 
 // ─── Typed Hooks ────────────────────────────────────────────────────────────

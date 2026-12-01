@@ -5,44 +5,57 @@ Supports: images (static + dynamic), SVG, PDF text extraction.
 """
 
 import os
+import shutil
 import asyncio
 import requests
 from io import BytesIO
 from PIL import Image
 from bs4 import BeautifulSoup
 from urllib.parse import urljoin
-from PyPDF2 import PdfReader
+from pypdf import PdfReader
 from typing import List, Optional
 from modules.logging_config import get_logger
 
 logger = get_logger("content_fetcher")
 
-# OCR engine selection: try EasyOCR first, fallback to Tesseract
+# OCR is optional: EasyOCR (requirements-ocr.txt) or Tesseract (pytesseract + the tesseract binary).
 _ocr_engine = None
 
+
 def _get_ocr_engine():
-    """Lazy-load OCR engine. Prefers EasyOCR, falls back to Tesseract."""
+    """Lazy-load the OCR engine: EasyOCR, else Tesseract, else none."""
     global _ocr_engine
     if _ocr_engine is not None:
         return _ocr_engine
 
     try:
         import easyocr
+
         _ocr_engine = ("easyocr", easyocr.Reader(['en'], gpu=False, verbose=False))
         logger.info("OCR engine: EasyOCR initialized")
+        return _ocr_engine
     except ImportError:
-        try:
-            import pytesseract
-            pytesseract.pytesseract.tesseract_cmd = os.environ.get(
-                'TESSERACT_CMD', '/usr/bin/tesseract'
-            )
-            _ocr_engine = ("tesseract", pytesseract)
-            logger.info("OCR engine: Tesseract initialized")
-        except ImportError:
-            _ocr_engine = ("none", None)
-            logger.warning("No OCR engine available (install easyocr or pytesseract)")
+        pass
 
+    try:
+        import pytesseract
+
+        cmd = os.environ.get('TESSERACT_CMD') or shutil.which('tesseract')
+        if cmd:
+            pytesseract.pytesseract.tesseract_cmd = cmd
+            _ocr_engine = ("tesseract", pytesseract)
+            logger.info(f"OCR engine: Tesseract ({cmd})")
+            return _ocr_engine
+    except ImportError:
+        pass
+
+    _ocr_engine = ("none", None)
+    logger.warning("No OCR engine installed; text inside report images is skipped (see requirements-ocr.txt)")
     return _ocr_engine
+
+
+def ocr_available() -> bool:
+    return _get_ocr_engine()[0] != "none"
 
 
 def _ocr_image(image: Image.Image) -> str:

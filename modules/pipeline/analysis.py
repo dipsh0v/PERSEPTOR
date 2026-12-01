@@ -33,6 +33,7 @@ from modules.content_fetcher import (
     extract_text_from_images,
     extract_text_from_pdf_bytes,
     get_dynamic_image_urls,
+    ocr_available,
 )
 from modules.database import ReportRepository
 from modules.logging_config import get_logger
@@ -96,14 +97,15 @@ def acquire_url(url: str) -> Generator[Event, None, Source]:
         raise SourceError(f"Error fetching URL: {e}")
     yield event("fetched", 10, f"Fetched {len(text)} chars via {'Playwright (JS-rendered)' if used_playwright else 'static HTML'}")
 
-    yield event("ocr", 12, "Extracting images and running OCR...")
     ocr_text = ""
-    try:
-        images = list(set(extract_image_urls_static(soup, url) + get_dynamic_image_urls(url)))
-        if images:
-            ocr_text = extract_text_from_images(images)
-    except Exception as e:
-        logger.error(f"OCR error: {e}")
+    if ocr_available():
+        yield event("ocr", 12, "Extracting images and running OCR...")
+        try:
+            images = list(set(extract_image_urls_static(soup, url) + get_dynamic_image_urls(url)))
+            if images:
+                ocr_text = extract_text_from_images(images)
+        except Exception as e:
+            logger.error(f"OCR error: {e}")
 
     source = Source(label=url, text=text, ocr_text=ocr_text)
     if len(source.combined.strip()) < MIN_TEXT_CHARS:
@@ -111,7 +113,10 @@ def acquire_url(url: str) -> Generator[Event, None, Source]:
             f"Could not extract sufficient text from URL ({len(source.combined.strip())} chars). "
             "The page may require JavaScript rendering or may be blocking automated access."
         )
-    yield event("ocr_done", 20, f"OCR complete ({len(ocr_text)} chars from images)")
+    if ocr_available():
+        yield event("ocr_done", 20, f"OCR complete ({len(ocr_text)} chars from images)")
+    else:
+        yield event("ocr_done", 20, "No OCR engine installed; images skipped")
     return source
 
 

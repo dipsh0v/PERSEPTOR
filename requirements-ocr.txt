@@ -1,0 +1,5 @@
+# Optional: read text inside report images (IoC screenshots, tables as images).
+# EasyOCR pulls in PyTorch (~1 GB). Without it, PERSEPTOR falls back to Tesseract
+# when `pytesseract` and the `tesseract` binary are installed, and otherwise skips images.
+-r requirements.txt
+easyocr>=1.7

@@ -1,54 +1,24 @@
-# Core Web Framework
-flask>=2.3.0
-flask-cors>=4.0.0
+# PERSEPTOR backend. Python 3.10+ (Docker uses 3.13).
+# Optional OCR for text inside report images: requirements-ocr.txt
+# Tests: requirements-dev.txt
 
-# HTTP Requests and Web Scraping
-requests>=2.31.0
-beautifulsoup4>=4.12.0
+# Web
+flask>=3.1
+flask-cors>=6.0
 
-# AI and Language Models - Multi-Provider Support
-openai>=1.30.0
-anthropic>=0.30.0
-google-generativeai>=0.5.0
+# Fetching reports
+requests>=2.32
+beautifulsoup4>=4.12
+playwright>=1.48
+pypdf>=5.0
+pillow>=11.0
 
-# OCR and Image Processing
-easyocr>=1.7.0
-Pillow>=10.0.0
-numpy>=1.24.0
+# Model providers
+openai>=2.0
+anthropic>=0.60
+google-genai>=1.30
 
-# Optional OCR (fallback)
-# pytesseract>=0.3.10
-# cairosvg>=2.7.0
-
-# Web Browser Automation (Playwright replaces Selenium)
-playwright>=1.40.0
-
-# PDF Processing
-PyPDF2>=3.0.0
-
-# Sigma Rule Processing
-pysigma>=0.10.0
-pyyaml>=6.0.0
-
-# Terminal UI and Display
-rich>=13.0.0
-
-# Natural Language Processing
-nltk>=3.8.0
-
-# Data Visualization (for PDF reports)
-matplotlib>=3.7.0
-seaborn>=0.12.0
-pandas>=2.0.0
-
-# PDF Report Generation
-reportlab>=4.0.0
-
-# Environment Variables
-python-dotenv>=1.0.0
-
-# Data Types and Utilities
-typing-extensions>=4.8.0
-
-# Encryption (session management)
-cryptography>=41.0.0
+# Sigma, config, sessions
+pyyaml>=6.0
+python-dotenv>=1.0
+cryptography>=44.0

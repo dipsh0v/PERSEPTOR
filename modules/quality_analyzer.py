@@ -1,96 +1,13 @@
 import json
-import yaml
-import uuid
-import os
 import requests
 import re
 from datetime import datetime
-from typing import Dict, List, Optional, Union, Tuple
+from typing import Dict, List, Optional, Tuple
 from modules.ai.base_provider import AIProvider, Message
 from modules.ai.provider_factory import get_provider
-from modules.ai.retry_handler import with_retry
 from modules.logging_config import get_logger
-from .cli_formatter import print_colored, print_rule, print_table, print_panel
 
 logger = get_logger("quality_analyzer")
-
-class ConfidenceVisualizer:
-    def __init__(self):
-        self.bar_length = 30
-        self.colors = {
-            "high": "green",
-            "medium": "yellow",
-            "low": "red"
-        }
-    
-    def _get_color(self, score: float) -> str:
-        """Get color based on score."""
-        if score >= 0.8:
-            return self.colors["high"]
-        elif score >= 0.5:
-            return self.colors["medium"]
-        return self.colors["low"]
-    
-    def _create_bar(self, score: float) -> str:
-        """Create a progress bar for the score."""
-        filled_length = int(self.bar_length * score)
-        bar = "█" * filled_length + "░" * (self.bar_length - filled_length)
-        return bar
-    
-    def _create_radar_chart(self, scores: Dict[str, float], weights: Dict[str, float], explanations: Dict[str, str]) -> str:
-        """Create an ASCII radar chart for the scores."""
-        chart = []
-        max_length = max(len(name) for name in scores.keys())
-        
-        # Create header
-        chart.append(" " * (max_length + 2) + "Confidence Radar")
-        chart.append(" " * (max_length + 2) + "─" * 20)
-        
-        # Create radar lines
-        for name, score in scores.items():
-            bar = self._create_bar(score)
-            weight_str = f"({weights[name]*100:.0f}%)"
-            explanation = explanations[name].split(" | ")[0] if explanations[name] else ""
-            name_padded = name.replace("_", " ").title().ljust(max_length)
-            chart.append(f"{name_padded} {bar} {score*100:5.1f}% {weight_str} ({explanation})")
-        
-        return "\n".join(chart)
-    
-    def _create_score_summary(self, overall_score: float) -> str:
-        """Create a summary box for the overall score."""
-        color = self._get_color(overall_score)
-        bar = self._create_bar(overall_score)
-        
-        summary = [
-            "┌" + "─" * (self.bar_length + 10) + "┐",
-            "│ Overall Confidence Score".ljust(self.bar_length + 10) + "│",
-            "│ " + bar + f" {overall_score*100:5.1f}% │",
-            "└" + "─" * (self.bar_length + 10) + "┘"
-        ]
-        
-        return "\n".join(summary)
-    
-    def visualize_confidence(self, confidence_result: Dict) -> None:
-        """Visualize the confidence scores."""
-        # Print overall score
-        print_rule("Confidence Visualization")
-        print_colored(
-            self._create_score_summary(confidence_result["overall_score"]),
-            self._get_color(confidence_result["overall_score"])
-        )
-        print()
-        
-        # Print radar chart with explanations
-        print_rule("Component Analysis")
-        print_colored(
-            self._create_radar_chart(
-                confidence_result["component_scores"],
-                confidence_result["weights"],
-                confidence_result["explanations"]
-            ),
-            "white"
-        )
-        print()
 
 class RuleMaturityAssessor:
     """Assess rule maturity level based on multiple criteria."""
@@ -164,7 +81,6 @@ class RuleConfidenceCalculator:
             "rule_quality": self._calculate_rule_quality_score,
             "false_positive_risk": self._calculate_false_positive_risk
         }
-        self.visualizer = ConfidenceVisualizer()
         self.maturity_assessor = RuleMaturityAssessor()
         
     @staticmethod
@@ -685,12 +601,6 @@ class RuleConfidenceCalculator:
             "maturity": maturity,
         }
 
-        # Visualize the results (for CLI usage)
-        try:
-            self.visualizer.visualize_confidence(result)
-        except Exception:
-            pass  # Skip visualization in non-CLI contexts
-
         return result
 
 class SigmaQA:
@@ -723,28 +633,6 @@ class SigmaQA:
 
         self.confidence_calculator = RuleConfidenceCalculator()
         logger.info(f"SigmaQA initialized with provider: {provider_name}, model: {model_name}")
-        
-        # Example queries for different products
-        self.example_queries = {
-            "sigma": [
-                "Create a Sigma rule to detect suspicious PowerShell script execution with base64 encoding",
-                "Generate a Sigma rule for detecting potential ransomware activity in file operations",
-                "Make a Sigma rule for detecting unauthorized access attempts in authentication logs",
-                "Create a Sigma rule for detecting data exfiltration attempts through network connections"
-            ],
-            "splunk": [
-                "Create a Splunk query to detect lateral movement through SMB",
-                "Generate a Splunk query for identifying suspicious scheduled tasks",
-                "Make a Splunk query for detecting unusual outbound connections",
-                "Create a Splunk query for monitoring sensitive file access"
-            ],
-            "qradar": [
-                "Create a QRadar rule to detect brute force login attempts",
-                "Generate a QRadar rule for identifying data exfiltration",
-                "Make a QRadar rule for detecting suspicious DNS queries",
-                "Create a QRadar rule for monitoring privileged account usage"
-            ]
-        }
 
     def _validate_reference(self, url: str) -> bool:
         """
@@ -886,137 +774,6 @@ IMPORTANT: Return ONLY the JSON object. No markdown, no explanations outside JSO
         except Exception as e:
             logger.error(f"Error generating response: {e}", exc_info=True)
             return {}
-
-    def save_rule(self, rule: Dict, product: str, filename: str = None) -> str:
-        """
-        Save a rule to a file.
-        
-        Args:
-            rule: The rule to save
-            product: Product type (sigma, splunk, qradar)
-            filename: Optional filename
-        
-        Returns:
-            str: Path to the saved file
-        """
-        try:
-            if not filename:
-                title = rule.get("title", "untitled").lower().replace(" ", "_")
-                filename = f"{product}_rule_{title}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.yaml"
-            
-            # Create rules directory in the current workspace
-            rules_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), f"{product}_rules")
-            os.makedirs(rules_dir, exist_ok=True)
-            
-            filepath = os.path.join(rules_dir, filename)
-            
-            # Ensure the directory exists
-            os.makedirs(os.path.dirname(filepath), exist_ok=True)
-            
-            with open(filepath, 'w') as f:
-                yaml.dump(rule, f, sort_keys=False, allow_unicode=True)
-            
-            return filepath
-        except Exception as e:
-            print_colored(f"Error saving rule: {str(e)}", "red")
-            return None
-
-    def display_examples(self, product: str = None):
-        """
-        Display example queries for the specified product or all products.
-        
-        Args:
-            product: Optional product to show examples for
-        """
-        if product and product in self.example_queries:
-            print_rule(f"Example {product.upper()} Queries")
-            for i, query in enumerate(self.example_queries[product], 1):
-                print_panel(query, title=f"Example {i}")
-        else:
-            for prod, queries in self.example_queries.items():
-                print_rule(f"Example {prod.upper()} Queries")
-                for i, query in enumerate(queries, 1):
-                    print_panel(query, title=f"Example {i}")
-
-    def process_query(self, query: str, product: str = "sigma") -> None:
-        """
-        Process a natural language query and generate appropriate rules.
-        
-        Args:
-            query: Natural language query
-            product: Target product (sigma, splunk, qradar)
-        """
-        print_rule("Processing Query")
-        print_panel(query, title="Input Query")
-        
-        # Generate response
-        result = self._generate_response(query, product)
-        if not result:
-            print_colored("Failed to generate response.", "red")
-            return
-
-        # Display the rule
-        print_rule(f"Generated {product.upper()} Rule")
-        rule = result.get("rule", {})
-        
-        # Format the rule as proper YAML
-        yaml_output = yaml.dump(rule, sort_keys=False, allow_unicode=True, default_flow_style=False)
-        print_panel(yaml_output, title="Rule Content")
-
-        # Display explanation
-        if "explanation" in result:
-            print_rule("Rule Explanation")
-            print_panel(result["explanation"], title="Detailed Explanation")
-
-        # Display test cases
-        test_cases = result.get("test_cases", [])
-        if test_cases:
-            print_rule("Test Cases")
-            for test_case in test_cases:
-                print_panel(
-                    f"Description: {test_case['description']}\n"
-                    f"Expected Result: {test_case['expected_result']}",
-                    title=test_case["name"]
-                )
-
-        # Display MITRE techniques
-        if "mitre_techniques" in result:
-            print_rule("MITRE ATT&CK Techniques")
-            for technique in result["mitre_techniques"]:
-                print_panel(
-                    f"Description: {technique['description']}",
-                    title=f"{technique['id']}: {technique['name']}"
-                )
-
-        # Display recommendations
-        if "recommendations" in result:
-            print_rule("Recommendations")
-            for i, rec in enumerate(result["recommendations"], 1):
-                print_panel(rec, title=f"Recommendation {i}")
-
-        # Display references (only if there are valid ones)
-        if "references" in result and result["references"]:
-            print_rule("References")
-            for ref in result["references"]:
-                print_panel(
-                    f"URL: {ref['url']}\nDescription: {ref['description']}",
-                    title=ref["title"]
-                )
-
-        # Calculate and display confidence score with visualization
-        confidence_result = self.confidence_calculator.calculate_confidence(rule, test_cases)
-
-        # Ask user if they want to save the rule
-        save_choice = input("\nWould you like to save this rule? (y/n): ").lower()
-        if save_choice == 'y':
-            filepath = self.save_rule(rule, product)
-            if filepath:
-                print_rule("Rule Saved")
-                print_panel(filepath, title="Saved File Path")
-            else:
-                print_colored("Failed to save rule.", "red")
-        else:
-            print_colored("Rule not saved.", "yellow")
 
 def create_qa_system(
     api_key: str = "",

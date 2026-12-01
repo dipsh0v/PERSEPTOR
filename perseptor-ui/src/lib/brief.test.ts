@@ -1,3 +1,4 @@
+import { expect, test } from 'vitest';
 import { buildBrief, leadSplit, splitSigma, summarySections, titleOf, Report } from './brief';
 
 const sigma = `title: Mshta Launched From Explorer
