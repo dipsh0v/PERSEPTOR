@@ -78,7 +78,7 @@ class SecurityConfig:
     """Security configuration."""
     cors_origins: List[str] = field(default_factory=lambda: ["http://localhost:3000"])
     rate_limit_per_minute: int = 60
-    max_upload_size_mb: int = 10
+    max_upload_size_mb: int = 20
     session_expiry_hours: int = 24
     secret_key: str = ""
 
@@ -126,7 +126,7 @@ class AppConfig:
 
         # Application
         self.app_name = "PERSEPTOR"
-        self.version = "2.0.0"
+        self.version = "3.0.0"
         # Debug mode exposes the Werkzeug debugger (remote code execution), so it is opt-in.
         self.debug = os.environ.get("FLASK_DEBUG", "0").lower() in ("1", "true", "yes")
         # Bind to loopback unless told otherwise; Docker sets BACKEND_HOST=0.0.0.0 inside the container.
@@ -177,7 +177,7 @@ class AppConfig:
         self.security = SecurityConfig(
             cors_origins=[o.strip() for o in cors_raw.split(",")],
             rate_limit_per_minute=int(os.environ.get("RATE_LIMIT_PER_MINUTE", "60")),
-            max_upload_size_mb=int(os.environ.get("MAX_UPLOAD_SIZE_MB", "10")),
+            max_upload_size_mb=int(os.environ.get("MAX_UPLOAD_SIZE_MB", "20")),
             session_expiry_hours=int(os.environ.get("SESSION_EXPIRY_HOURS", "24")),
             secret_key=os.environ.get("SECRET_KEY", ""),
         )

@@ -1,550 +1,203 @@
 <p align="center">
-  <img src="https://img.shields.io/badge/PERSEPTOR-v2.0-6366f1?style=for-the-badge&labelColor=1e1b4b" alt="PERSEPTOR v2.0" />
-</p>
-
-<h1 align="center">PERSEPTOR</h1>
-
-<p align="center">
-  <strong>AI-Powered Detection Engineering Platform</strong><br/>
-  Transform threat intelligence into actionable detection rules — automatically.
+  <img src="PERSEPTOR.jpeg" alt="PERSEPTOR" width="560" />
 </p>
 
 <p align="center">
-  <a href="#quickstart"><img src="https://img.shields.io/badge/Get_Started-6366f1?style=for-the-badge" alt="Get Started" /></a>
-  <a href="https://github.com/dipsh0v/PERSEPTOR/issues"><img src="https://img.shields.io/badge/Report_Bug-ec4899?style=for-the-badge" alt="Report Bug" /></a>
+  Turn a threat report into Sigma rules, SIEM queries and test cases,<br/>
+  then see which of them SigmaHQ already covers, and why.
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/python-3.9+-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python" />
-  <img src="https://img.shields.io/badge/react-19-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React" />
-  <img src="https://img.shields.io/badge/typescript-4.9-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
-  <img src="https://img.shields.io/badge/flask-2.3+-000000?style=flat-square&logo=flask&logoColor=white" alt="Flask" />
-  <img src="https://img.shields.io/badge/docker-ready-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker" />
-  <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="License" />
+  Shown at Black Hat Arsenal USA 2025 · BSides Prishtina 2025 · BSides Athens 2025 · DEATHCon 2025
 </p>
 
 ---
 
-## The Problem
+Give PERSEPTOR a report URL or a PDF. It reads the report (tables, split hashes and, optionally, text inside images), asks the model you choose to pull out the attack chain, and writes detections for it. Every draft is then compared with the 3,782 rules in SigmaHQ by detection logic, not by title, so you can tell a new detection from one the community already maintains.
 
-Security teams spend **hours** manually reading threat reports, extracting indicators of compromise, mapping MITRE ATT&CK techniques, and writing detection rules. This process is:
+It runs on your machine with your own OpenAI, Anthropic or Google key.
 
-- **Slow** — A single threat report can take 2-4 hours to fully operationalize
-- **Error-prone** — Manual extraction misses IoCs and TTPs
-- **Inconsistent** — Rule quality varies between analysts
-- **Not scalable** — New threats emerge faster than teams can respond
+## What a run produces
 
-## The Solution
+| | |
+|---|---|
+| **Brief** | What happened, in kill-chain order, with the evidence each step is based on |
+| **Indicators** | IPs, domains, URLs, hashes, file names and paths, registry keys, commands, CVEs |
+| **ATT&CK** | Techniques from the model and from a local keyword mapper, grouped by tactic |
+| **Sigma drafts** | Behavior rules from the model plus IoC rules generated locally |
+| **SigmaHQ comparison** | For each draft, the closest community rules and what they would add |
+| **Community picks** | For techniques without a draft, SigmaHQ rules you can deploy as they are |
+| **SIEM queries** | Splunk, QRadar, Elastic and Microsoft Sentinel translations of the drafts |
+| **Hunting queries** | Queries for looking back through existing logs |
+| **Atomic tests** | Red-team test cases that should make each rule fire |
 
-**PERSEPTOR** automates the entire detection engineering pipeline. Paste a threat report URL, and in minutes you get:
+Reports are saved locally, so the Library and Coverage pages build up across runs.
 
-| Output | Description |
-|--------|-------------|
-| **Threat Summary** | Structured intelligence brief with key findings |
-| **IoC Extraction** | IPs, domains, URLs, hashes, registry keys, mutexes |
-| **TTP Mapping** | Automated MITRE ATT&CK technique identification |
-| **Sigma Rules** | Production-ready detection rules (AI-generated + IoC-based) |
-| **SIEM Queries** | Ready-to-deploy queries for Splunk, QRadar, Elastic, Sentinel |
-| **Hunting Queries** | Proactive threat hunting queries per SIEM platform |
-| **Atomic Tests** | Red Team test scenarios mapped to detections |
-| **QA Scoring** | Automated quality validation with confidence scores |
+## How the SigmaHQ comparison works
 
----
+The corpus is a copy of SigmaHQ (`Global_Sigma_Rules/`, folder layout preserved, refreshed by a script). On first start it is indexed once and the index is cached on disk.
 
-## Key Features
+**Draft against community rule.** Both rules' detection blocks are broken into atoms, each atom being a field family and a normalized value: `process` + `\mshta.exe`, `cmdline` + `http`. `Image`, `NewProcessName` and `process.executable` count as the same family. Each atom is weighted by how rare it is across the corpus, so `mshta.exe` counts for a lot and `.exe` for almost nothing. Overlap is measured in both directions, which tells "the community rule contains mine" apart from "mine contains theirs". ATT&CK tags, log source and description text adjust the score. Two rules that watch different binaries are penalized even when their arguments look alike.
 
-### Multi-Provider AI Engine
-Switch between AI providers on the fly — no vendor lock-in:
+| Score | Verdict | Meaning |
+|---|---|---|
+| ≥ 75 | duplicate | SigmaHQ already ships this logic; use theirs |
+| ≥ 50 | overlap | Same idea, different coverage; merge what's missing |
+| < 50 | related | Worth reading, not a substitute |
 
-| Provider | Models |
-|----------|--------|
-| **OpenAI** | GPT-4.1, GPT-4.1 Mini, GPT-4o, O4 Mini (Reasoning), O3 Mini |
-| **Anthropic** | Claude Sonnet 4, Claude Opus 4, Claude Haiku 4.5 |
-| **Google** | Gemini 2.5 Pro, Gemini 2.5 Flash, Gemini 2.0 Flash |
+Every match shows the conditions the two rules share and what the community rule would add to your draft: filters, extra values, false-positive notes.
 
-### Global Sigma Match Engine
-Every drafted rule is compared with **3,700+ community Sigma rules** from the official SigmaHQ repository by its detection logic. You see which community rule already covers it, why it matched, and what it would add (false-positive filters, missed values). Techniques with no draft get community rules you can deploy as-is.
+**Community picks.** For a technique in the report, a SigmaHQ rule is only suggested with evidence from that report: a CVE named in the same step, a rare indicator from the report that appears in the rule, an artifact the step mentions, or a tool or actor name. A rule that only shares the technique ID is not suggested. Each pick lists its evidence, what it watches, what it needs (log source) and its maturity.
 
-### Atomic Red Team Integration
-Generate executable test scenarios aligned with your Sigma rules. Validate that your detections actually fire against simulated attack techniques.
+To measure this, real SigmaHQ rules were turned into "drafts" by dropping part of their values. The original rule came back as the top match 100% of the time with all values kept, 97% with 60% kept and 96% with 35% kept. `tests/test_sigma_matcher.py` repeats the 60% case and fails below 93%.
 
-### Real-Time SSE Streaming
-Watch the analysis pipeline execute step-by-step with server-sent events. Every phase — from content extraction to rule generation — streams progress to the UI in real time.
+## Quick start
 
-### Production-Grade Security
-- **Session encryption** with Fernet (cryptography library)
-- **Rate limiting** via token bucket algorithm
-- **SSRF prevention** with private IP blocking and DNS resolution checks
-- **Input sanitization** and request size validation
-- **CORS** with configurable allowed origins
-
----
-
-## Architecture
-
-```
-PERSEPTOR v2.0
-│
-├── perseptor-ui/                    # Frontend (React 19 + TypeScript + MUI 7)
-│   ├── pages/
-│   │   ├── Dashboard                # URL/PDF input → full analysis pipeline
-│   │   ├── Reports                  # Historical analysis results
-│   │   ├── QA                       # Quality scoring dashboard
-│   │   ├── Settings                 # Provider/model/API key configuration
-│   │   └── AboutPerseptor           # Platform info
-│   ├── components/
-│   │   ├── MitreNavigator           # ATT&CK technique heatmap
-│   │   ├── ConfidenceGauge          # Visual QA score gauge
-│   │   ├── ProgressTracker          # SSE pipeline progress
-│   │   └── AnalysisProgressOverlay  # Full-screen analysis overlay
-│   └── store/                       # Redux Toolkit state management
-│
-├── api/
-│   └── app.py                       # Flask API (13 endpoints, SSE streaming)
-│
-├── modules/
-│   ├── ai_engine.py                 # Multi-provider AI orchestration
-│   ├── content_fetcher.py           # URL fetch, OCR, Playwright rendering
-│   ├── sigma_generator.py           # Sigma rule generation engine
-│   ├── siem_query_generator.py      # Splunk/QRadar/Elastic/Sentinel query builder
-│   ├── sigma_matcher.py             # SigmaHQ match engine (3,700+ rules)
-│   ├── quality_analyzer.py          # QA scoring and validation framework
-│   ├── pdf_reporter.py              # PDF report generation
-│   ├── mitre_mapping.py             # MITRE ATT&CK technique mapper
-│   ├── security.py                  # SSRF prevention, API key validation
-│   ├── session_manager.py           # Fernet-encrypted session management
-│   ├── middleware.py                # Rate limiting, request validation
-│   ├── config.py                    # Central configuration (dataclasses)
-│   ├── ai/                          # Provider abstraction layer
-│   │   ├── openai_provider.py       # OpenAI implementation
-│   │   ├── anthropic_provider.py    # Anthropic implementation
-│   │   ├── google_provider.py       # Google Gemini implementation
-│   │   ├── provider_factory.py      # Factory pattern for providers
-│   │   └── retry_handler.py         # Exponential backoff retry logic
-│   ├── database/                    # SQLite with WAL mode
-│   │   ├── models.py                # ORM models
-│   │   └── repository.py            # Data access layer
-│   ├── pipeline/                    # Processing pipeline
-│   │   ├── cache.py                 # Result caching
-│   │   └── output_validator.py      # Output format validation
-│   └── prompts/                     # Prompt engineering
-│       ├── templates.py             # Structured prompt templates
-│       └── few_shot.py              # Few-shot learning examples
-│
-├── Global_Sigma_Rules/              # SigmaHQ corpus (scripts/update_sigma_rules.py)
-│
-└── docker/                          # Container orchestration
-    ├── docker-compose.yml
-    ├── Dockerfile.backend
-    ├── Dockerfile.frontend
-    └── nginx.conf.template
-```
-
----
-
-## Analysis Pipeline
-
-```
- URL / PDF Input
-    │
-    ▼
-┌─────────────────────────────┐
-│  1. CONTENT EXTRACTION      │  Playwright headless browser + OCR
-│     Fetch page → parse HTML │  Images → EasyOCR → text
-│     Extract text + tables   │  PDF documents → PyPDF2
-└─────────────┬───────────────┘
-              │
-              ▼
-┌─────────────────────────────┐
-│  2. AI ANALYSIS             │  Multi-provider (OpenAI/Anthropic/Google)
-│     Threat summarization    │  Structured JSON output
-│     IoC extraction          │  TTP identification
-│     MITRE ATT&CK mapping   │  Confidence scoring
-└─────────────┬───────────────┘
-              │
-              ▼
-┌─────────────────────────────┐
-│  3. DETECTION GENERATION    │  IoC-based + behavior-based rules
-│     Sigma rules (YAML)      │  Per-IoC and per-TTP generation
-│     SIEM queries            │  Splunk │ QRadar │ Elastic │ Sentinel
-│     Hunting queries         │  Proactive threat hunting
-└─────────────┬───────────────┘
-              │
-              ▼
-┌─────────────────────────────┐
-│  4. ENRICHMENT              │  Compare drafts with SigmaHQ
-│     Global Sigma Match      │  Existing detection surfacing
-│     Atomic Red Team tests   │  Attack simulation scenarios
-│     QA scoring              │  Automated quality validation
-└─────────────┬───────────────┘
-              │
-              ▼
-┌─────────────────────────────┐
-│  5. OUTPUT                  │  Real-time SSE streaming to UI
-│     Dashboard visualization │  PDF report generation
-│     Rule library storage    │  SQLite persistence (WAL mode)
-└─────────────────────────────┘
-```
-
----
-
-## Quickstart
-
-### Option A: Docker (Recommended)
+### Docker
 
 ```bash
-# 1. Clone the repository
 git clone https://github.com/dipsh0v/PERSEPTOR.git
 cd PERSEPTOR
-
-# 2. Configure environment
-cp .env.example .env
-# Edit .env and add at least one AI provider API key:
-#   OPENAI_API_KEY=sk-...
-#   or ANTHROPIC_API_KEY=sk-ant-...
-#   or GOOGLE_API_KEY=AI...
-
-# 3. Build and start containers
+cp .env.example .env            # optional: provider keys, SECRET_KEY
 cd docker
 docker compose up -d --build
-
-# 4. Open in browser
-# http://localhost:3000
 ```
 
-> **Note:** First build takes a few minutes (installs Playwright browser + npm dependencies).
-> Subsequent starts are fast since Docker caches the layers.
+Open http://localhost:3000, go to **Engine**, connect a key and start on **Analyze**.
 
-<details>
-<summary><strong>Verify containers are running</strong></summary>
+OCR for text inside report images is chosen at build time:
 
 ```bash
-docker compose ps
-# Should show:
-#   perseptor-backend    running (healthy)
-#   perseptor-frontend   running
-
-# Check backend health
-curl http://localhost:3000/api/health
-
-# View logs
-docker compose logs -f backend
-docker compose logs -f frontend
+OCR=tesseract docker compose up -d --build   # default, small
+OCR=easyocr   docker compose up -d --build   # better on screenshots, adds ~1 GB (PyTorch)
+OCR=none      docker compose up -d --build   # skip images
 ```
-</details>
 
-### Option B: Manual Setup
+### Local
 
-**Prerequisites:** Python 3.9+ and Node.js 18+
+Requires Python 3.10+ and Node.js 20.19+.
 
 ```bash
-# 1. Clone the repository
-git clone https://github.com/dipsh0v/PERSEPTOR.git
-cd PERSEPTOR
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements.txt    # or requirements-ocr.txt to add EasyOCR
+playwright install chromium        # for pages that need JavaScript
+python api/app.py                  # http://127.0.0.1:5000
+```
 
-# 2. Configure environment
-cp .env.example .env
-# Edit .env and add at least one AI provider API key
+In a second terminal:
 
-# 3. Backend setup
-python3 -m venv venv
-source venv/bin/activate        # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-playwright install chromium     # Required for dynamic page rendering
-
-# 4. Start backend (Terminal 1)
-python3 api/app.py              # Starts on http://localhost:5000
-
-# 5. Frontend setup (Terminal 2)
+```bash
 cd perseptor-ui
 npm install
-npm start                       # Starts on http://localhost:3000
+npm start                          # http://localhost:3000, /api is proxied to :5000
 ```
 
-> **Windows + Anaconda users:** If you encounter a Cairo library error (`OSError: no library called "cairo-2"`), use conda:
-> ```bash
-> conda create -n perseptor python=3.11 -y && conda activate perseptor
-> conda install -c conda-forge cairo pango gdk-pixbuf cairosvg cairocffi -y
-> pip install -r requirements.txt
-> playwright install chromium
-> ```
+Without Playwright, pages are read from their static HTML. Without an OCR engine, images are skipped.
 
-### First Run
+## Using it
 
-1. Open `http://localhost:3000`
-2. Go to **Settings** → enter your AI provider API key (OpenAI, Anthropic, or Google)
-3. Select your preferred model
-4. Go to **Threat Analysis** → paste a threat report URL or upload a PDF
-5. Watch the real-time analysis pipeline execute
-
----
+| Page | |
+|---|---|
+| **Analyze** | Paste a URL or drop a PDF; progress streams step by step |
+| **Brief** | The result: attack chain, indicators, detections with their SigmaHQ matches, queries, tests |
+| **Library** | Every analyzed report and how much of its chain your drafts cover |
+| **Rule Lab** | Describe a detection in plain words (or paste one); it is drafted, scored and saved |
+| **Coverage** | Every technique across your reports by tactic, covered or not |
+| **Engine** | Provider, model and key; model lists are fetched live from each provider |
 
 ## Configuration
 
-All configuration is managed through environment variables or a `.env` file in the project root:
+Settings come from environment variables or `.env` in the project root. All of them are optional.
+
+| Variable | Default | |
+|---|---|---|
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY` | | Server-side keys; otherwise connect one on the Engine page |
+| `DEFAULT_AI_PROVIDER` / `DEFAULT_MODEL` | `openai` / `gpt-4.1-2025-04-14` | Used when a request doesn't name one |
+| `SECRET_KEY` | random per start | Encrypts stored keys. Set it to keep sessions across restarts |
+| `SESSION_EXPIRY_HOURS` | `24` | |
+| `BACKEND_HOST` / `BACKEND_PORT` | `127.0.0.1` / `5000` | Docker sets `0.0.0.0` inside the container |
+| `FLASK_DEBUG` | `0` | Ignored unless the host is loopback |
+| `CORS_ORIGINS` | `http://localhost:3000` | Comma-separated |
+| `RATE_LIMIT_PER_MINUTE` | `60` | Per client for analysis and rule generation; reads get twice this |
+| `MAX_UPLOAD_SIZE_MB` | `20` | PDF size limit |
+| `DATABASE_PATH` | `./data/perseptor.db` | SQLite |
+| `SIGMA_INDEX_PATH` | next to the database | Cached corpus index |
+| `MODEL_LIST_TTL` | `21600` | Seconds to cache provider model lists |
+| `TESSERACT_CMD` | found on `PATH` | Path to the tesseract binary |
+| `LOG_LEVEL` / `LOG_FORMAT` / `LOG_FILE_PATH` | `INFO` / `json` / none | |
+
+### Keys and privacy
+
+When you connect a key on the Engine page, the backend encrypts it (Fernet, keyed from `SECRET_KEY`) and stores it in a session. The browser keeps only the session token. Report text goes to the provider you picked and nowhere else; reports, rules and sessions stay in the local SQLite database.
+
+## Keeping SigmaHQ current
 
 ```bash
-# AI Provider (choose one or more)
-OPENAI_API_KEY=sk-...
-ANTHROPIC_API_KEY=sk-ant-...
-GOOGLE_API_KEY=AI...
-
-# Default provider: "openai" | "anthropic" | "google"
-DEFAULT_AI_PROVIDER=openai
-DEFAULT_MODEL=gpt-4.1-2025-04-14
-
-# Server
-BACKEND_HOST=127.0.0.1
-BACKEND_PORT=5000
-FLASK_DEBUG=0
-
-# Security
-SECRET_KEY=your-secret-key-here
-SESSION_EXPIRY_HOURS=24
-RATE_LIMIT_PER_MINUTE=60
-CORS_ORIGINS=http://localhost:3000
-
-# Database
-DATABASE_PATH=data/perseptor.db
-
-# Logging
-LOG_LEVEL=INFO
-LOG_FORMAT=text
+python scripts/update_sigma_rules.py               # latest SigmaHQ release
+python scripts/update_sigma_rules.py --ref master  # current master
 ```
 
-> **Note:** API keys can also be configured via the **Settings** page in the UI. Keys set in the UI are stored in your browser and sent per-request — they are never stored on the server.
+The script copies SigmaHQ's maintained rule trees (`rules`, `rules-emerging-threats`, `rules-threat-hunting`, `rules-compliance`; deprecated and placeholder rules are left out) and writes `_manifest.json` with the source commit. The index rebuilds itself on next start. `/api/health` reports the loaded commit and rule count.
 
-> **Docker users:** The `.env` file is automatically loaded by `docker compose`. Environment variables in `.env` are passed through to the backend container.
+## API
 
----
+The UI uses these; they work the same from scripts. Pass a key as `api_key` in the body, or a session as the `X-Session-Token` header.
 
-## API Reference
+| | | |
+|---|---|---|
+| `POST` | `/api/analyze/stream` | Analyze a URL. Server-Sent Events: `{stage, progress, message, data?}`, ending with `complete` or `error` |
+| `POST` | `/api/analyze/pdf/stream` | Same for a PDF (multipart, field `pdf`) |
+| `POST` | `/api/generate_rule` | Draft and score a rule from `prompt` |
+| `GET` | `/api/reports` | Saved reports |
+| `GET` | `/api/reports/:id/sigma-match` | Re-run the SigmaHQ comparison for a saved report |
+| `DELETE` | `/api/reports/:id` | |
+| `GET` | `/api/rules` | Saved Rule Lab rules |
+| `GET` | `/api/rules/:id/download` | Rule as YAML |
+| `DELETE` | `/api/rules/:id` | |
+| `POST` / `DELETE` | `/api/session` | Connect a key / disconnect |
+| `GET` | `/api/session/usage` | Token usage and estimated cost |
+| `GET` | `/api/models` | Models per provider (`?refresh=1` skips the cache) |
+| `GET` | `/api/health` | Version, SigmaHQ commit and rule count |
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/api/analyze/stream` | Full analysis pipeline (SSE streaming) |
-| `POST` | `/api/analyze/pdf/stream` | PDF analysis pipeline (SSE streaming) |
-| `POST` | `/api/generate_rule` | Generate individual detection rules |
-| `GET` | `/api/rules` | List all generated rules |
-| `DELETE` | `/api/rules/:id` | Delete a specific rule |
-| `GET` | `/api/rules/:id/download` | Download rule file |
-| `GET` | `/api/reports` | List all analysis reports |
-| `DELETE` | `/api/reports/:id` | Delete a specific report |
-| `POST` | `/api/session` | Create encrypted session |
-| `DELETE` | `/api/session` | Terminate session |
-| `GET` | `/api/session/usage` | Get token usage statistics |
-| `GET` | `/api/health` | Health check |
-| `GET` | `/api/models` | List available AI models by provider |
-
----
-
-## Tech Stack
-
-### Backend
-| Component | Technology |
-|-----------|-----------|
-| Framework | Flask 2.3+ |
-| AI Providers | OpenAI, Anthropic, Google Generative AI |
-| Content Extraction | Playwright, BeautifulSoup4, EasyOCR |
-| Rule Processing | pySigma, PyYAML |
-| PDF Generation | ReportLab, Matplotlib |
-| NLP | NLTK |
-| Database | SQLite (WAL mode) |
-| Session Security | Cryptography (Fernet) |
-
-### Frontend
-| Component | Technology |
-|-----------|-----------|
-| Framework | React 19 |
-| Language | TypeScript 4.9 |
-| UI Library | MUI (Material UI) 7 |
-| State Management | Redux Toolkit 2.2 |
-| HTTP Client | Axios |
-| Charts | Recharts |
-| Routing | React Router 7 |
-| Notifications | Notistack |
-
----
-
-## Project Structure
-
-```
-PERSEPTOR/
-├── api/                         # Backend API
-│   └── app.py                   # Flask application (13+ REST + SSE endpoints)
-├── modules/                     # Core processing modules
-│   ├── ai/                      # AI provider abstraction (3 providers)
-│   ├── database/                # Data persistence layer
-│   ├── pipeline/                # Processing pipeline & caching
-│   └── prompts/                 # Prompt templates & few-shot examples
-├── perseptor-ui/                # Frontend application
-│   └── src/
-│       ├── components/          # Reusable UI components
-│       ├── pages/               # Route-level page components
-│       ├── store/               # Redux store & slices
-│       └── services/            # API client layer
-├── Global_Sigma_Rules/          # SigmaHQ community detection rules
-├── docker/                      # Docker configuration
-│   ├── docker-compose.yml       # Container orchestration
-│   ├── Dockerfile.backend       # Python backend image
-│   ├── Dockerfile.frontend      # React build + Nginx image
-│   └── nginx.conf.template      # Nginx reverse proxy config
-├── scripts/
-│   └── update_sigma_rules.py    # Sigma rules update script
-├── requirements.txt             # Python dependencies
-├── .env.example                 # Environment template
-└── LICENSE                      # MIT License
-```
-
----
-
-## Remote / SSH Server Deployment
-
-PERSEPTOR works seamlessly on remote servers, cloud instances, and VPN setups:
+## Development
 
 ```bash
-# On your server
-cd PERSEPTOR
-cp .env.example .env
-# Edit .env with your API keys
+pip install -r requirements-dev.txt
+python -m pytest                 # backend: matcher accuracy, pipeline, API
 
-cd docker && docker compose up -d --build
-
-# Access from your local machine
-# http://YOUR_SERVER_IP:3000
-```
-
-**Notes:**
-- Only port `3000` needs to be open in your firewall (the backend is internal to Docker)
-- CORS is pre-configured for both local and remote access
-- Works with Tailscale, WireGuard, and other VPN solutions
-- No additional configuration needed — just access via your server's IP
-
----
-
-## Troubleshooting
-
-<details>
-<summary><strong>Backend won't start</strong></summary>
-
-```bash
-# Check if port 5000 is in use
-lsof -i :5000           # macOS/Linux
-netstat -ano | findstr :5000   # Windows
-
-# Kill the blocking process
-kill -9 <PID>            # macOS/Linux
-taskkill /PID <PID> /F   # Windows
-```
-</details>
-
-<details>
-<summary><strong>Frontend can't connect to backend</strong></summary>
-
-- Verify backend is running: `curl http://localhost:5000/api/health`
-- Docker: `docker compose ps` to check container status
-- Docker logs: `docker compose logs backend`
-- Make sure `.env` file exists (copy from `.env.example`)
-</details>
-
-<details>
-<summary><strong>AI provider errors</strong></summary>
-
-- Verify your API key in the Settings page (or in `.env`)
-- Check provider status pages for outages
-- Try switching to a different provider/model
-- Check backend logs: `docker compose logs backend` or set `LOG_LEVEL=DEBUG`
-</details>
-
-<details>
-<summary><strong>Playwright / browser errors</strong></summary>
-
-```bash
-# Install Playwright browser (manual setup only)
-playwright install chromium
-
-# Docker handles this automatically during build
-```
-</details>
-
-<details>
-<summary><strong>Module import errors</strong></summary>
-
-```bash
-pip install -r requirements.txt
-python3 -c "import sys; print(sys.path)"
-```
-</details>
-
-<details>
-<summary><strong>npm/Node.js issues</strong></summary>
-
-```bash
 cd perseptor-ui
-rm -rf node_modules package-lock.json
-npm install
+npm test                         # Vitest
+npm run typecheck
+npm run build                    # into perseptor-ui/build
 ```
-</details>
 
-<details>
-<summary><strong>Docker build fails</strong></summary>
-
-```bash
-# Clean rebuild
-docker compose down
-docker compose build --no-cache
-docker compose up -d
-
-# Check disk space
-docker system df
-docker system prune  # Clean unused images/containers
 ```
-</details>
-
----
-
-## Contributing
-
-Contributions are welcome. Please open an issue first to discuss what you'd like to change.
-
-1. Fork the repository
-2. Create your feature branch (`git checkout -b feature/your-feature`)
-3. Commit your changes (`git commit -m 'Add your feature'`)
-4. Push to the branch (`git push origin feature/your-feature`)
-5. Open a Pull Request
-
-### Reporting Bugs
-
-Use [GitHub Issues](https://github.com/dipsh0v/PERSEPTOR/issues) with:
-- Steps to reproduce
-- Expected vs actual behavior
-- System information (OS, Python version, Node version)
-
----
-
-## Contact
-
-**Aytek AYTEMUR**
-
-- GitHub: [@dipsh0v](https://github.com/dipsh0v)
-- Email: [aytek.aytemur@outlook.com](mailto:aytek.aytemur@outlook.com)
-
----
+api/
+  app.py                 app setup
+  routes/                analysis, library, lab, session, system
+modules/
+  pipeline/              analysis.py (one run, as progress events), fetch.py (reading pages)
+  sigma_matcher.py       SigmaHQ index, draft matching, community picks
+  sigma_generator.py     IoC-based Sigma rules
+  mitre_mapping.py       keyword → ATT&CK mapper
+  ai_engine.py           model prompts for each step
+  ai/                    OpenAI, Anthropic and Gemini providers, live model lists
+  quality_analyzer.py    Rule Lab drafting and scoring
+  security.py            URL validation (blocks private and internal addresses), input checks
+perseptor-ui/            React 19, Redux Toolkit, Vite
+Global_Sigma_Rules/      SigmaHQ corpus
+scripts/                 update_sigma_rules.py
+tests/
+docker/
+```
 
 ## License
 
-Distributed under the [MIT License](LICENSE).
+PERSEPTOR is MIT licensed. The rules in `Global_Sigma_Rules/` are SigmaHQ's, under the [Detection Rule License 1.1](Global_Sigma_Rules/LICENSE), with authors kept in each rule.
 
----
+## Contact
 
-## Acknowledgments
+Aytek Aytemur · [@dipsh0v](https://github.com/dipsh0v) · [aytek.aytemur@outlook.com](mailto:aytek.aytemur@outlook.com)
 
-- [MITRE ATT&CK](https://attack.mitre.org/) — Threat classification framework
-- [SigmaHQ](https://github.com/SigmaHQ/sigma) — Community detection rules
-- [Atomic Red Team](https://github.com/redcanaryco/atomic-red-team) — Attack simulation framework
-
----
-
-<p align="center">
-  <strong>PERSEPTOR</strong> — Detection Engineering, Automated.
-</p>
+Bugs and ideas: [GitHub Issues](https://github.com/dipsh0v/PERSEPTOR/issues)

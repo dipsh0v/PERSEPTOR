@@ -6,6 +6,7 @@ Handles API key encryption, session token generation, and session lifecycle.
 import os
 import uuid
 import base64
+import hashlib
 from datetime import datetime, timedelta
 from typing import Optional, Dict
 from cryptography.fernet import Fernet
@@ -24,8 +25,8 @@ class SessionManager:
         secret = config.security.secret_key
         if not secret:
             secret = os.urandom(32).hex()
-        # Fernet requires 32 url-safe base64-encoded bytes
-        key_bytes = secret.encode()[:32].ljust(32, b'\0')
+        # Fernet needs 32 bytes; hash the secret so every character counts.
+        key_bytes = hashlib.sha256(secret.encode()).digest()
         self._fernet = Fernet(base64.urlsafe_b64encode(key_bytes))
         self._expiry_hours = config.security.session_expiry_hours
 

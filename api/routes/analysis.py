@@ -2,14 +2,14 @@
 
 from flask import Blueprint, current_app, jsonify, request
 
+from modules.config import config
+from modules.middleware import rate_limit
 from modules.pipeline import analysis as pipeline
 from modules.security import validate_api_key, validate_url
 
 from .common import SIGMA_CORPUS_DIR, provider_params, sse_stream
 
 bp = Blueprint("analysis", __name__)
-
-MAX_PDF_BYTES = 20 * 1024 * 1024
 
 
 def _engine(data) -> pipeline.Engine:
@@ -24,6 +24,7 @@ def _engine(data) -> pipeline.Engine:
 
 
 @bp.route("/api/analyze/stream", methods=["POST", "OPTIONS"])
+@rate_limit("analysis")
 def analyze_url_stream():
     if request.method == "OPTIONS":
         return jsonify({"status": "ok"})
@@ -46,6 +47,7 @@ def analyze_url_stream():
 
 
 @bp.route("/api/analyze/pdf/stream", methods=["POST", "OPTIONS"])
+@rate_limit("analysis")
 def analyze_pdf_stream():
     if request.method == "OPTIONS":
         return jsonify({"status": "ok"})
@@ -58,8 +60,9 @@ def analyze_pdf_stream():
         if not pdf_file.filename.lower().endswith(".pdf"):
             raise ValueError("Only PDF files are accepted")
         pdf_bytes = pdf_file.read()
-        if len(pdf_bytes) > MAX_PDF_BYTES:
-            raise ValueError("PDF file exceeds 20MB limit")
+        limit_mb = config.security.max_upload_size_mb
+        if len(pdf_bytes) > limit_mb * 1024 * 1024:
+            raise ValueError(f"PDF file exceeds {limit_mb}MB limit")
         if not pdf_bytes:
             raise ValueError("PDF file is empty")
         engine = _engine({

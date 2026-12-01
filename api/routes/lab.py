@@ -7,6 +7,7 @@ from flask import Blueprint, jsonify, request
 
 from modules.config import config
 from modules.database import RuleRepository
+from modules.middleware import rate_limit
 from modules.quality_analyzer import create_qa_system
 from modules.security import validate_api_key, validate_prompt
 
@@ -16,6 +17,7 @@ bp = Blueprint("lab", __name__)
 
 
 @bp.route("/api/generate_rule", methods=["POST", "OPTIONS"])
+@rate_limit("analysis")
 def generate_rule():
     if request.method == "OPTIONS":
         return "", 204
