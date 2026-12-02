@@ -119,7 +119,6 @@ Settings come from environment variables or `.env` in the project root. All of t
 | `SECRET_KEY` | random per start | Encrypts stored keys. Set it to keep sessions across restarts |
 | `SESSION_EXPIRY_HOURS` | `24` | |
 | `BACKEND_HOST` / `BACKEND_PORT` | `127.0.0.1` / `5000` | Docker sets `0.0.0.0` inside the container |
-| `FLASK_DEBUG` | `0` | Ignored unless the host is loopback |
 | `CORS_ORIGINS` | `http://localhost:3000` | Comma-separated |
 | `RATE_LIMIT_PER_MINUTE` | `60` | Per client for analysis and rule generation; reads get twice this |
 | `MAX_UPLOAD_SIZE_MB` | `20` | PDF size limit |
@@ -144,12 +143,17 @@ The script copies SigmaHQ's maintained rule trees (`rules`, `rules-emerging-thre
 
 ## API
 
-The UI uses these; they work the same from scripts. Pass a key as `api_key` in the body, or a session as the `X-Session-Token` header.
+The UI uses these; they work the same from scripts. Pass a key as `api_key` in the body, or a session as the `X-Session-Token` header. Interactive docs: `/api/docs`.
+
+An analysis runs as a job on the server. The stream only watches it: a dropped connection can rejoin with `GET /api/jobs/:id/events?after=N`, and a job nobody watches for 90 seconds is cancelled, so closing the tab still stops the spending.
 
 | | | |
 |---|---|---|
-| `POST` | `/api/analyze/stream` | Analyze a URL. Server-Sent Events: `{stage, progress, message, data?}`, ending with `complete` or `error` |
+| `POST` | `/api/analyze/stream` | Analyze a URL. Server-Sent Events: `{stage, progress, message, data?, job_id, seq}`, ending with `complete`, `error` or `cancelled`. The job id is also in the `X-Job-ID` header |
 | `POST` | `/api/analyze/pdf/stream` | Same for a PDF (multipart, field `pdf`) |
+| `GET` | `/api/jobs` | Running and recent jobs, and the stored history with each run's cost |
+| `GET` | `/api/jobs/:id/events` | Rejoin a job (`?after=N` skips events already seen) |
+| `DELETE` | `/api/jobs/:id` | Cancel a job; model calls in flight are aborted |
 | `POST` | `/api/generate_rule` | Draft and score a rule from `prompt` |
 | `GET` | `/api/reports` | Saved reports |
 | `GET` | `/api/reports/:id/sigma-match` | Re-run the SigmaHQ comparison for a saved report |
@@ -158,7 +162,7 @@ The UI uses these; they work the same from scripts. Pass a key as `api_key` in t
 | `GET` | `/api/rules/:id/download` | Rule as YAML |
 | `DELETE` | `/api/rules/:id` | |
 | `POST` / `DELETE` | `/api/session` | Connect a key / disconnect |
-| `GET` | `/api/session/usage` | Token usage and estimated cost |
+| `GET` | `/api/session/usage` | Token usage and cost |
 | `GET` | `/api/models` | Models per provider (`?refresh=1` skips the cache) |
 | `GET` | `/api/health` | Version, SigmaHQ commit and rule count |
 
@@ -178,15 +182,16 @@ npm run build                    # into perseptor-ui/build
 
 ```
 api/
-  app.py                 app setup
-  routes/                analysis, library, lab, session, system
+  app.py                 FastAPI app setup (python api/app.py runs it with uvicorn)
+  routes/                analysis and jobs, library, lab, session, system
 modules/
   pipeline/              analysis.py (one run, as progress events), fetch.py (reading pages)
   sigma_matcher.py       SigmaHQ index, draft matching, community picks
   sigma_generator.py     IoC-based Sigma rules
   mitre_mapping.py       keyword → ATT&CK mapper
-  ai_engine.py           model prompts for each step
-  ai/                    OpenAI, Anthropic and Gemini providers, live model lists
+  jobs.py                analyses as jobs: rejoin, cancel, history
+  ai_engine.py           the model steps of an analysis
+  llm/                   model calls (PydanticAI): engine and cost ledger, output schemas, model lists
   quality_analyzer.py    Rule Lab drafting and scoring
   security.py            URL validation (blocks private and internal addresses), input checks
 perseptor-ui/            React 19, Redux Toolkit, Vite

@@ -142,6 +142,24 @@ def init_db():
             if column not in existing:
                 cursor.execute(f"ALTER TABLE token_usage ADD COLUMN {column} {kind}")
 
+        # Analysis jobs: every run, including the ones that failed or were cancelled.
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS analysis_jobs (
+                id TEXT PRIMARY KEY,
+                label TEXT NOT NULL,
+                provider TEXT,
+                model TEXT,
+                status TEXT NOT NULL,
+                report_id TEXT,
+                message TEXT,
+                usage TEXT,
+                started_at TEXT NOT NULL,
+                finished_at TEXT
+            )
+        """)
+        # Jobs that were running when the server stopped will never finish.
+        cursor.execute("UPDATE analysis_jobs SET status = 'interrupted' WHERE status = 'running'")
+
         # Indexes for performance
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_reports_timestamp ON analysis_reports(timestamp)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_reports_url ON analysis_reports(url)")

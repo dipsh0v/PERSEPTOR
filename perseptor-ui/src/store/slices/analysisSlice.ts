@@ -52,10 +52,50 @@ const initialState: AnalysisState = {
 
 // ─── SSE Stream Reader (shared) ─────────────────────────────────────────────
 
+// The running job, kept for this tab so a reload rejoins it instead of starting a new (paid) run.
+const JOB_KEY = 'perseptor_job';
+
+interface StoredJob {
+  id: string;
+  label: string;
+}
+
+function rememberJob(id: string, label: string) {
+  try {
+    sessionStorage.setItem(JOB_KEY, JSON.stringify({ id, label }));
+  } catch {}
+}
+
+function forgetJob() {
+  try {
+    sessionStorage.removeItem(JOB_KEY);
+  } catch {}
+}
+
+export function storedJob(): StoredJob | null {
+  try {
+    const raw = sessionStorage.getItem(JOB_KEY);
+    return raw ? (JSON.parse(raw) as StoredJob) : null;
+  } catch {
+    return null;
+  }
+}
+
 async function readSSEStream(
   response: Response,
   dispatch: any,
+  label: string,
 ): Promise<AnalysisResult> {
+  try {
+    return await readEvents(response, dispatch, label);
+  } catch (e: any) {
+    // A dropped connection keeps the job for a reload; an ended run does not.
+    if (e.name !== 'AbortError' && !(e instanceof TypeError)) forgetJob();
+    throw e;
+  }
+}
+
+async function readEvents(response: Response, dispatch: any, label: string): Promise<AnalysisResult> {
   const reader = response.body?.getReader();
   if (!reader) {
     throw new Error('ReadableStream not supported');
@@ -79,12 +119,13 @@ async function readSSEStream(
         try {
           const eventData: SSEEvent = JSON.parse(line.slice(6));
           dispatch(sseEventReceived(eventData));
+          if (eventData.job_id) rememberJob(eventData.job_id, label);
 
           if (eventData.stage === 'complete' && eventData.data) {
             finalResult = eventData.data as AnalysisResult;
           }
 
-          if (eventData.stage === 'error') {
+          if (eventData.stage === 'error' || eventData.stage === 'cancelled') {
             throw new Error(eventData.message);
           }
         } catch (parseErr: any) {
@@ -98,6 +139,7 @@ async function readSSEStream(
   }
 
   if (finalResult) {
+    forgetJob();
     return finalResult;
   }
 
@@ -170,7 +212,7 @@ export const analyzeUrlStream = createAsyncThunk(
         throw new Error(errData.error || `HTTP ${response.status}`);
       }
 
-      return await readSSEStream(response, dispatch);
+      return await readSSEStream(response, dispatch, url);
     } catch (error: any) {
       if (error.name === 'AbortError') {
         return rejectWithValue('Analysis cancelled');
@@ -222,7 +264,7 @@ export const analyzePdfStream = createAsyncThunk(
         throw new Error(errData.error || `HTTP ${response.status}`);
       }
 
-      return await readSSEStream(response, dispatch);
+      return await readSSEStream(response, dispatch, `pdf://${file.name}`);
     } catch (error: any) {
       if (error.name === 'AbortError') {
         return rejectWithValue('Analysis cancelled');
@@ -235,7 +277,38 @@ export const analyzePdfStream = createAsyncThunk(
   }
 );
 
+/** Rejoin the job this tab was watching before a reload: its events so far, then live. */
+export const resumeAnalysis = createAsyncThunk('analysis/resumeAnalysis', async (_: void, { dispatch, rejectWithValue }) => {
+  const job = storedJob();
+  if (!job) return rejectWithValue('No analysis to resume');
+  abortController = new AbortController();
+  try {
+    const isPdfJob = job.label.startsWith('pdf://');
+    if (!isPdfJob) dispatch(setUrl(job.label));
+    dispatch(sseStreamStarted(isPdfJob ? job.label.slice(6) : null));
+    const response = await fetch(`/api/jobs/${job.id}/events?after=0`, { signal: abortController.signal });
+    if (!response.ok) {
+      forgetJob();
+      throw new Error(response.status === 404 ? 'The earlier analysis is no longer available' : `HTTP ${response.status}`);
+    }
+    return await readSSEStream(response, dispatch, job.label);
+  } catch (error: any) {
+    return rejectWithValue(error.name === 'AbortError' ? 'Analysis cancelled' : error.message || 'Analysis failed');
+  } finally {
+    abortController = null;
+  }
+}, {
+  // Already watching (React runs mount effects twice in development): don't open a second stream.
+  condition: (_, { getState }) => !(getState() as RootState).analysis.streaming,
+});
+
+/** Stop the run on the server (no further model calls) and stop watching it. */
 export const cancelAnalysis = () => {
+  const job = storedJob();
+  if (job) {
+    fetch(`/api/jobs/${job.id}`, { method: 'DELETE' }).catch(() => {});
+    forgetJob();
+  }
   if (abortController) {
     abortController.abort();
     abortController = null;
@@ -315,6 +388,24 @@ const analysisSlice = createSlice({
         state.streaming = false;
         state.error = action.payload as string;
         state.sseCurrentStage = 'error';
+      });
+
+    // ── Rejoined job ──
+    builder
+      .addCase(resumeAnalysis.fulfilled, (state, action) => {
+        state.loading = false;
+        state.streaming = false;
+        state.result = action.payload;
+        state.sseProgress = 100;
+        state.sseCurrentStage = 'complete';
+      })
+      .addCase(resumeAnalysis.rejected, (state, action) => {
+        state.loading = false;
+        state.streaming = false;
+        if (action.payload !== 'No analysis to resume') {
+          state.error = action.payload as string;
+          state.sseCurrentStage = 'error';
+        }
       });
 
     // ── PDF SSE Streaming ──

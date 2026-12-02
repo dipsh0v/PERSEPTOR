@@ -8,7 +8,7 @@ report and hand back a `Source`; everything after that is the same.
     source = yield from acquire_url(url)        # or acquire_pdf(...)
     yield from analyze(source, engine, corpus_dir)
 
-The HTTP layer turns events into Server-Sent Events; nothing here knows about Flask.
+The HTTP layer runs this as a job (modules/jobs.py) and streams the events; nothing here knows about HTTP.
 Model calls go through the run's Engine; its ledger holds what they cost, and cancelling it
 (when the client goes away) stops the remaining calls.
 """
@@ -56,6 +56,10 @@ LOCAL_TIMEOUT = 120
 
 class SourceError(Exception):
     """The report could not be read; the message is shown to the user."""
+
+
+class Cancelled(Exception):
+    """The run was cancelled; nothing more is done and nothing is saved."""
 
 
 @dataclass
@@ -366,11 +370,19 @@ def _save(source: Source, engine: Engine, result: dict) -> Optional[str]:
 def analyze(source: Source, engine: Engine, corpus_dir: str) -> Generator[Event, None, None]:
     """Steps 2–6 for a report that has been read."""
     run = _Run()
-    yield from _read_with_ai(source, engine, run)
-    yield from _map_and_write(source, run)
-    yield from _compare(corpus_dir, run)
-    yield from _queries(engine, run)
-    yield from _tests(engine, run)
+    steps = (
+        lambda: _read_with_ai(source, engine, run),
+        lambda: _map_and_write(source, run),
+        lambda: _compare(corpus_dir, run),
+        lambda: _queries(engine, run),
+        lambda: _tests(engine, run),
+    )
+    for step in steps:
+        if engine.ledger.cancelled:
+            raise Cancelled()
+        yield from step()
+    if engine.ledger.cancelled:
+        raise Cancelled()
 
     yield event("finalizing", 98, "Compiling final report...")
     result = _result(run, engine)
@@ -388,7 +400,11 @@ def execute(acquire: Generator[Event, None, Source], engine: Engine, corpus_dir:
     """A full run: read the report, then analyze it. Failures end the stream with an error event."""
     try:
         source = yield from acquire
+        if engine.ledger.cancelled:
+            raise Cancelled()
         yield from analyze(source, engine, corpus_dir)
+    except Cancelled:
+        yield event("cancelled", 0, "Analysis cancelled; nothing was saved")
     except GeneratorExit:
         engine.ledger.cancel()  # the client went away: no more model calls for this run
         raise

@@ -6,9 +6,10 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.13"
 dependencies = [
-    # Web
-    "flask>=3.1",
-    "flask-cors>=6.0",
+    # Web. FastAPI pinned to a release at least two weeks old; it ships often.
+    "fastapi==0.163.2",
+    "uvicorn>=0.54,<0.55",
+    "python-multipart==0.0.34",
     # Fetching reports
     "requests>=2.32",
     "beautifulsoup4>=4.12",

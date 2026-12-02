@@ -5,7 +5,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../store';
-import { analyzePdfStream, analyzeUrlStream, cancelAnalysis, setUrl } from '../store/slices/analysisSlice';
+import { analyzePdfStream, analyzeUrlStream, cancelAnalysis, resumeAnalysis, setUrl, storedJob } from '../store/slices/analysisSlice';
 import { fetchReports } from '../store/slices/reportsSlice';
 import { PASSES, passStatuses } from '../lib/stages';
 import { buildBrief, Report, TACTICS, tacticIndex } from '../lib/brief';
@@ -38,9 +38,13 @@ const Analyze: React.FC = () => {
   const finished = !!result && !running;
   const elapsed = useElapsed(sseStartTime, running);
 
-  // Start a run handed over from the landing page.
+  // Start a run handed over from the landing page, or rejoin the one running before a reload.
   useEffect(() => {
     const st = (location.state || {}) as { start?: 'url' | 'pdf' };
+    if (!st.start && !running && storedJob()) {
+      dispatch(resumeAnalysis());
+      return;
+    }
     if (!st.start || !isConnected) return;
     if (st.start === 'url' && url) dispatch(analyzeUrlStream(url));
     if (st.start === 'pdf') {
@@ -57,6 +61,11 @@ const Analyze: React.FC = () => {
   useEffect(() => {
     if (finished) dispatch(fetchReports());
   }, [finished, dispatch]);
+
+  // A rejoined run sets the URL after the first render.
+  useEffect(() => {
+    if (running && url) setInput(url);
+  }, [running, url]);
 
   const runUrl = (e: React.FormEvent) => {
     e.preventDefault();
@@ -112,12 +121,22 @@ const Analyze: React.FC = () => {
         <button type="button" className="btn ghost" onClick={() => fileRef.current?.click()} disabled={running || !isConnected}>
           Upload PDF
         </button>
+        {/* Separate keys: if React reused one <button> for both, the click on Cancel would finish
+            on a submit button and start a new run. */}
         {running ? (
-          <button type="button" className="btn" onClick={() => cancelAnalysis()}>
+          <button
+            key="cancel"
+            type="button"
+            className="btn"
+            onClick={(e) => {
+              e.preventDefault();
+              cancelAnalysis();
+            }}
+          >
             Cancel
           </button>
         ) : (
-          <button type="submit" className="btn go" disabled={!input.trim() || !isConnected}>
+          <button key="analyze" type="submit" className="btn go" disabled={!input.trim() || !isConnected}>
             Analyze →
           </button>
         )}

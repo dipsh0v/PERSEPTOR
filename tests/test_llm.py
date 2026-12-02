@@ -76,3 +76,22 @@ def test_classify(exc, reason):
 def test_unknown_provider_rejected():
     with pytest.raises(ValueError):
         Engine(provider="nope", model="x")
+
+
+def test_cancel_aborts_a_call_in_flight():
+    import asyncio
+    import threading
+    import time
+
+    async def slow_stream(messages, info: AgentInfo):
+        yield "a"
+        await asyncio.sleep(30)
+        yield "b"
+
+    engine = _engine(FunctionModel(stream_function=slow_stream))
+    threading.Timer(0.3, engine.ledger.cancel).start()
+    started = time.time()
+    with pytest.raises(LLMError) as e:
+        run(engine, "summary", str, "i", "p")
+    assert e.value.reason == "cancelled"
+    assert time.time() - started < 5, "the call stopped when the run was cancelled, not when it finished"

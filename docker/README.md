@@ -10,7 +10,7 @@ The UI is on http://localhost:3000. The backend is reachable only inside the com
 
 ## Containers
 
-**backend**: Python 3.13, Flask, Playwright Chromium. The SQLite database and the cached SigmaHQ index live in the `perseptor-data` volume. `Global_Sigma_Rules/` is mounted read-only, and `modules/` and `api/` are mounted from the host, so a backend restart picks up code changes without a rebuild.
+**backend**: Python 3.13, FastAPI on uvicorn, Playwright Chromium. The SQLite database and the cached SigmaHQ index live in the `perseptor-data` volume. `Global_Sigma_Rules/` is mounted read-only, and `modules/` and `api/` are mounted from the host, so a backend restart picks up code changes without a rebuild.
 
 **frontend**: the Vite build served by nginx. Analysis streams have their own locations with buffering off and a 10-minute timeout. PDF uploads are capped at 50 MB by nginx and at `MAX_UPLOAD_SIZE_MB` (20 by default) by the backend.
 

@@ -5,6 +5,7 @@ SQLite-based persistence for reports, rules, sessions, and token usage.
 
 from modules.database.models import init_db, get_db_connection
 from modules.database.repository import (
+    JobRepository,
     ReportRepository,
     RuleRepository,
     SessionRepository,
@@ -12,6 +13,7 @@ from modules.database.repository import (
 )
 
 __all__ = [
+    "JobRepository",
     "init_db",
     "get_db_connection",
     "ReportRepository",

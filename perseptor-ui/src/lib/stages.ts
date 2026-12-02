@@ -7,6 +7,8 @@ export interface SSEEvent {
   progress: number;
   message: string;
   data?: any;
+  job_id?: string; // the server-side job this event belongs to
+  seq?: number; // its index in the job's events
 }
 
 export type PassState = 'queued' | 'running' | 'done' | 'failed';

@@ -365,6 +365,56 @@ class SessionRepository:
             conn.close()
 
 
+class JobRepository:
+    """Analysis jobs (see modules/jobs.py)."""
+
+    @staticmethod
+    def create(job):
+        conn = get_db_connection()
+        try:
+            conn.execute(
+                """INSERT INTO analysis_jobs (id, label, provider, model, status, started_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (job.id, job.label, job.engine.provider, job.engine.model, job.status,
+                 datetime.fromtimestamp(job.started).isoformat()),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    @staticmethod
+    def finish(job):
+        last = job.events[-1] if job.events else {}
+        conn = get_db_connection()
+        try:
+            conn.execute(
+                """UPDATE analysis_jobs SET status = ?, report_id = ?, message = ?, usage = ?, finished_at = ?
+                   WHERE id = ?""",
+                (job.status, job.report_id, str(last.get("message", ""))[:500],
+                 json.dumps(job.engine.ledger.summary(), default=str),
+                 datetime.fromtimestamp(job.finished or job.started).isoformat(), job.id),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    @staticmethod
+    def list_recent(limit: int = 50) -> List[Dict]:
+        conn = get_db_connection()
+        try:
+            rows = conn.execute(
+                "SELECT * FROM analysis_jobs ORDER BY started_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["usage"] = json.loads(d["usage"]) if d.get("usage") else None
+                out.append(d)
+            return out
+        finally:
+            conn.close()
+
+
 class TokenUsageRepository:
     """Data access for token usage tracking."""
 

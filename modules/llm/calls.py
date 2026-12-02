@@ -17,7 +17,7 @@ from typing import Optional, Type, TypeVar
 
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 
-from pydantic_ai import Agent, NativeOutput, ToolOutput, exceptions as pai  # noqa: E402
+from pydantic_ai import Agent, CancellationToken, NativeOutput, ToolOutput, exceptions as pai  # noqa: E402
 from pydantic_ai.messages import ModelResponse  # noqa: E402
 from pydantic_ai.usage import UsageLimits  # noqa: E402
 
@@ -138,6 +138,8 @@ async def run_async(
     remaining = ledger.remaining_usd() if priced else None
     started = time.perf_counter()
     call = Call(step=step, model=model_name, status="ok")
+    token = CancellationToken()
+    unregister = ledger.on_cancel(token.cancel)
     try:
         result = await agent.run(
             prompt,
@@ -145,6 +147,7 @@ async def run_async(
             usage_limits=UsageLimits(cost_limit=remaining) if remaining is not None else None,
             event_stream_handler=_drain,  # stream the request; the whole answer is still returned at once
             timeout=CALL_TIMEOUT_S,
+            cancellation_token=token,
         )
     except Exception as e:  # noqa: BLE001 - every failure becomes an LLMError with a reason
         err = _classify(e, model_name, step)
@@ -152,6 +155,8 @@ async def run_async(
         ledger.add(call)
         logger.warning(f"{step} failed on {model_name}: {err}")
         raise err from e
+    finally:
+        unregister()
 
     usage = result.usage
     call.input_tokens = usage.input_tokens or 0

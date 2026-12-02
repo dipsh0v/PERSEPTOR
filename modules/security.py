@@ -125,7 +125,7 @@ SECURITY_HEADERS = {
 
 
 def apply_security_headers(response):
-    """Apply security headers to a Flask response object."""
+    """Add the security headers to a response."""
     for header, value in SECURITY_HEADERS.items():
         response.headers[header] = value
     return response

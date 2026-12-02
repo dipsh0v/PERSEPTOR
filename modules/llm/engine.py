@@ -3,14 +3,14 @@ Which model a run uses, what it has spent, and whether it should stop.
 
 An Engine is created per analysis (or Rule Lab request). Its Ledger is shared by every model call
 of that run, across threads: it adds up tokens and cost, enforces the run's budget, and carries
-the cancellation flag that stops calls that have not started yet.
+the cancellation that aborts calls in flight and stops the ones that have not started.
 """
 
 import threading
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 PROVIDERS = ("openai", "anthropic", "google", "ollama")
 
@@ -54,6 +54,7 @@ class Ledger:
         self.calls: List[Call] = []
         self._lock = threading.Lock()
         self._cancelled = threading.Event()
+        self._on_cancel: list = []  # stop functions of calls in flight
         self.started = time.time()
 
     # cost
@@ -71,7 +72,29 @@ class Ledger:
 
     # stopping
     def cancel(self) -> None:
+        """Stop the run: calls in flight are aborted and no new ones start."""
         self._cancelled.set()
+        with self._lock:
+            stops = list(self._on_cancel)
+        for stop in stops:
+            try:
+                stop()
+            except Exception:
+                pass  # the call already ended
+
+    def on_cancel(self, stop: Callable[[], None]) -> Callable[[], None]:
+        """Run `stop` when the run is cancelled (now, if it already is). Returns a function that unregisters it."""
+        with self._lock:
+            self._on_cancel.append(stop)
+        if self.cancelled:
+            stop()
+
+        def unregister():
+            with self._lock:
+                if stop in self._on_cancel:
+                    self._on_cancel.remove(stop)
+
+        return unregister
 
     @property
     def cancelled(self) -> bool:

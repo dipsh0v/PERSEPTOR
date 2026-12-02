@@ -2,10 +2,14 @@
 
 import json
 import os
+from typing import Optional
 
-from flask import request
+import anyio
+from fastapi import HTTPException, Request
+from fastapi.responses import StreamingResponse
 
 from modules.config import config
+from modules.jobs import Job
 from modules.llm import PROVIDERS, Engine, Ledger
 from modules.llm.registry import DEFAULT_MODELS
 from modules.logging_config import get_logger
@@ -18,18 +22,26 @@ ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 SIGMA_CORPUS_DIR = os.path.join(ROOT_DIR, "Global_Sigma_Rules")
 
 
-def provider_params(data) -> tuple:
+def fail(status: int, message: str):
+    """Stop the request; the client gets {"error": message}."""
+    raise HTTPException(status, message)
+
+
+def session_token(request: Request) -> Optional[str]:
+    return request.headers.get("X-Session-Token")
+
+
+def provider_params(data: dict, token: Optional[str]) -> tuple:
     """
     (api_key, provider, model) for a request.
     The session token wins over the body; `openai_api_key` is still accepted from older clients.
     """
     api_key = ""
-    provider_name = data.get("provider", "openai")
-    model_name = data.get("model", None)
+    provider_name = data.get("provider") or "openai"
+    model_name = data.get("model") or None
 
-    session_token = request.headers.get("X-Session-Token")
-    if session_token:
-        session_data = session_manager.validate_session(session_token)
+    if token:
+        session_data = session_manager.validate_session(token)
         if session_data:
             api_key = session_data["api_key"]
             if not data.get("provider"):
@@ -56,12 +68,12 @@ def provider_params(data) -> tuple:
 _ENV_KEYS = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "google": "GOOGLE_API_KEY"}
 
 
-def engine_from(data) -> Engine:
+def engine_from(data: dict, token: Optional[str] = None) -> Engine:
     """
     The Engine for a request: session or body key, else the server's own key for that provider.
     Ollama needs no key. Raises ValueError with a message for the user.
     """
-    api_key, provider, model = provider_params(data)
+    api_key, provider, model = provider_params(data, token)
     if provider not in PROVIDERS:
         raise ValueError(f"Unsupported provider '{provider}'. Supported: {', '.join(PROVIDERS)}")
     if provider != "ollama":
@@ -76,15 +88,34 @@ def engine_from(data) -> Engine:
                   ledger=Ledger(budget_usd=budget))
 
 
-def sse_stream(app, events):
-    """Send pipeline events as Server-Sent Events."""
+KEEPALIVE_S = 15
 
-    def body():
-        for e in events:
-            yield f"data: {json.dumps(e, default=str)}\n\n"
 
-    return app.response_class(
+def job_stream(job: Job, after: int = 0) -> StreamingResponse:
+    """
+    A job's events as Server-Sent Events, from index `after` on, until it ends. Each event carries
+    its index as the SSE id and in `seq`, so a client that drops can come back for the rest.
+    """
+
+    async def body():
+        job.attach()
+        n = max(0, after)
+        try:
+            yield f": job {job.id}\n\n"
+            while True:
+                new = await anyio.to_thread.run_sync(job.events_after, n, KEEPALIVE_S)
+                for e in new:
+                    yield f"id: {n}\ndata: {json.dumps({**e, 'seq': n, 'job_id': job.id}, default=str)}\n\n"
+                    n += 1
+                if not new:
+                    if job.done:
+                        return
+                    yield ": keep-alive\n\n"
+        finally:
+            job.detach()
+
+    return StreamingResponse(
         body(),
-        mimetype="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"},
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "X-Job-ID": job.id},
     )

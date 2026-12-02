@@ -86,8 +86,6 @@ class AppConfig:
         # Application
         self.app_name = "PERSEPTOR"
         self.version = "3.0.0"
-        # Debug mode exposes the Werkzeug debugger (remote code execution), so it is opt-in.
-        self.debug = os.environ.get("FLASK_DEBUG", "0").lower() in ("1", "true", "yes")
         # Bind to loopback unless told otherwise; Docker sets BACKEND_HOST=0.0.0.0 inside the container.
         self.host = os.environ.get("BACKEND_HOST", "127.0.0.1")
         self.port = int(os.environ.get("BACKEND_PORT", "5000"))

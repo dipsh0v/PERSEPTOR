@@ -133,11 +133,12 @@ def test_sigma_drafts_lose_code_fences():
 
 
 def test_all_routes_registered(client):
-    rules = {r.rule for r in client.application.url_map.iter_rules()}
+    rules = set(client.app.openapi()["paths"])
     for path in (
         "/api/analyze/stream", "/api/analyze/pdf/stream", "/api/generate_rule",
-        "/api/rules", "/api/rules/<rule_id>", "/api/rules/<rule_id>/download",
-        "/api/reports", "/api/reports/<report_id>", "/api/reports/<report_id>/sigma-match",
+        "/api/rules", "/api/rules/{rule_id}", "/api/rules/{rule_id}/download",
+        "/api/reports", "/api/reports/{report_id}", "/api/reports/{report_id}/sigma-match",
+        "/api/jobs", "/api/jobs/{job_id}", "/api/jobs/{job_id}/events",
         "/api/session", "/api/session/usage", "/api/health", "/api/models",
     ):
         assert path in rules, path

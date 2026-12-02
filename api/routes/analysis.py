@@ -1,63 +1,84 @@
-"""Report analysis: URL and PDF, both streamed."""
+"""Report analysis: URL and PDF runs start a job and stream it; jobs can be rejoined and cancelled."""
 
-from flask import Blueprint, current_app, jsonify, request
+from typing import Annotated, Optional
+
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 
 from modules.config import config
+from modules.database import JobRepository
+from modules.jobs import jobs
 from modules.middleware import rate_limit
 from modules.pipeline import analysis as pipeline
 from modules.security import validate_url
 
-from .common import SIGMA_CORPUS_DIR, engine_from, sse_stream
+from .common import SIGMA_CORPUS_DIR, engine_from, fail, job_stream, session_token
 
-bp = Blueprint("analysis", __name__)
+router = APIRouter()
 
 
-@bp.route("/api/analyze/stream", methods=["POST", "OPTIONS"])
-@rate_limit("analysis")
-def analyze_url_stream():
-    if request.method == "OPTIONS":
-        return jsonify({"status": "ok"})
+@router.post("/api/analyze/stream", dependencies=[Depends(rate_limit("analysis"))])
+def analyze_url_stream(data: dict, request: Request):
+    url = data.get("url")
+    if not url:
+        fail(400, "URL is required")
+    ok, error = validate_url(url)
+    if not ok:
+        fail(400, error)
     try:
-        data = request.json
-        if not data:
-            raise ValueError("No JSON data received")
-        url = data.get("url")
-        if not url:
-            raise ValueError("URL is required")
-        ok, error = validate_url(url)
-        if not ok:
-            raise ValueError(error)
-        engine = engine_from(data)
-    except Exception as e:
-        return jsonify({"error": str(e)}), 400
-
-    events = pipeline.execute(pipeline.acquire_url(url), engine, SIGMA_CORPUS_DIR)
-    return sse_stream(current_app, events)
+        engine = engine_from(data, session_token(request))
+    except ValueError as e:
+        fail(400, str(e))
+    return job_stream(jobs.start(url, pipeline.acquire_url(url), engine, SIGMA_CORPUS_DIR))
 
 
-@bp.route("/api/analyze/pdf/stream", methods=["POST", "OPTIONS"])
-@rate_limit("analysis")
-def analyze_pdf_stream():
-    if request.method == "OPTIONS":
-        return jsonify({"status": "ok"})
+@router.post("/api/analyze/pdf/stream", dependencies=[Depends(rate_limit("analysis"))])
+async def analyze_pdf_stream(
+    request: Request,
+    pdf: Annotated[UploadFile, File()],
+    provider: Annotated[Optional[str], Form()] = None,
+    model: Annotated[Optional[str], Form()] = None,
+    api_key: Annotated[Optional[str], Form()] = None,
+    openai_api_key: Annotated[Optional[str], Form()] = None,
+):
+    if not pdf.filename:
+        fail(400, "No file selected")
+    if not pdf.filename.lower().endswith(".pdf"):
+        fail(400, "Only PDF files are accepted")
+    limit = config.security.max_upload_size_mb * 1024 * 1024
+    pdf_bytes = await pdf.read(limit + 1)
+    if len(pdf_bytes) > limit:
+        fail(400, f"PDF file exceeds {config.security.max_upload_size_mb}MB limit")
+    if not pdf_bytes:
+        fail(400, "PDF file is empty")
+    # Only the fields the form sent, so a connected session's provider and model still apply.
+    sent = {"provider": provider, "model": model, "api_key": api_key, "openai_api_key": openai_api_key}
     try:
-        pdf_file = request.files.get("pdf")
-        if pdf_file is None:
-            raise ValueError("No PDF file provided")
-        if pdf_file.filename == "":
-            raise ValueError("No file selected")
-        if not pdf_file.filename.lower().endswith(".pdf"):
-            raise ValueError("Only PDF files are accepted")
-        pdf_bytes = pdf_file.read()
-        limit_mb = config.security.max_upload_size_mb
-        if len(pdf_bytes) > limit_mb * 1024 * 1024:
-            raise ValueError(f"PDF file exceeds {limit_mb}MB limit")
-        if not pdf_bytes:
-            raise ValueError("PDF file is empty")
-        # Only the fields the form sent, so a connected session's provider and model still apply.
-        engine = engine_from({k: v for k in ("provider", "model", "api_key", "openai_api_key") if (v := request.form.get(k))})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 400
+        engine = engine_from({k: v for k, v in sent.items() if v}, session_token(request))
+    except ValueError as e:
+        fail(400, str(e))
+    acquire = pipeline.acquire_pdf(pdf_bytes, pdf.filename)
+    return job_stream(jobs.start(f"pdf://{pdf.filename}", acquire, engine, SIGMA_CORPUS_DIR))
 
-    events = pipeline.execute(pipeline.acquire_pdf(pdf_bytes, pdf_file.filename), engine, SIGMA_CORPUS_DIR)
-    return sse_stream(current_app, events)
+
+@router.get("/api/jobs", dependencies=[Depends(rate_limit("read"))])
+def list_jobs():
+    """Jobs in memory (running or recently finished) and the stored history."""
+    return {"active": [j.summary() for j in jobs.list()], "history": JobRepository.list_recent()}
+
+
+@router.get("/api/jobs/{job_id}/events")
+def job_events(job_id: str, after: int = 0):
+    """Rejoin a job: its events from index `after` on, then live until it ends."""
+    job = jobs.get(job_id)
+    if not job:
+        fail(404, "Job not found or no longer in memory")
+    return job_stream(job, after)
+
+
+@router.delete("/api/jobs/{job_id}")
+def cancel_job(job_id: str):
+    """Stop a job. Model calls already running finish; no new ones start."""
+    job = jobs.get(job_id)
+    if not job:
+        fail(404, "Job not found")
+    return {"cancelled": jobs.cancel(job_id), "status": job.status}

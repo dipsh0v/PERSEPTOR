@@ -7,7 +7,6 @@ import logging
 import logging.handlers
 import json
 import os
-import time
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
@@ -148,41 +147,3 @@ def get_logger(name: str) -> logging.Logger:
 def generate_request_id() -> str:
     """Generate a unique request ID."""
     return str(uuid.uuid4())
-
-
-def create_flask_request_logger(app):
-    """
-    Flask middleware for request/response logging.
-    Attach to Flask app with: create_flask_request_logger(app)
-    """
-    logger = get_logger("http")
-
-    @app.before_request
-    def log_request():
-        from flask import request, g
-        g.request_id = generate_request_id()
-        g.request_start = time.perf_counter()
-        logger.info(
-            f"{request.method} {request.path}",
-            extra={
-                "request_id": g.request_id,
-                "endpoint": request.path,
-            },
-        )
-
-    @app.after_request
-    def log_response(response):
-        from flask import request, g
-        duration_ms = (time.perf_counter() - g.get("request_start", time.perf_counter())) * 1000
-        logger.info(
-            f"{request.method} {request.path} -> {response.status_code}",
-            extra={
-                "request_id": g.get("request_id", "unknown"),
-                "endpoint": request.path,
-                "status_code": response.status_code,
-                "duration_ms": duration_ms,
-            },
-        )
-        # Add request ID to response headers
-        response.headers["X-Request-ID"] = g.get("request_id", "unknown")
-        return response

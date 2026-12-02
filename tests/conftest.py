@@ -17,7 +17,6 @@ def pytest_configure(config):
     # Must be set before any module reads config (dotenv never overrides existing env vars).
     os.environ["DATABASE_PATH"] = os.path.join(tempfile.mkdtemp(prefix="perseptor-test-"), "test.db")
     os.environ.setdefault("SIGMA_INDEX_PATH", os.path.join(ROOT, "data", "sigma_index.pickle"))
-    os.environ["FLASK_DEBUG"] = "0"
     sys.path.insert(0, ROOT)
     sys.path.insert(0, os.path.join(ROOT, "api"))
 
@@ -41,8 +40,9 @@ def corpus():
 
 @pytest.fixture(scope="session")
 def client():
+    from fastapi.testclient import TestClient
+
     import app as perseptor_app
 
-    perseptor_app.app.config["TESTING"] = True
-    with perseptor_app.app.test_client() as c:
+    with TestClient(perseptor_app.app) as c:
         yield c
