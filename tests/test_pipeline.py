@@ -98,3 +98,8 @@ def test_all_routes_registered(client):
         "/api/session", "/api/session/usage", "/api/health", "/api/models",
     ):
         assert path in rules, path
+
+
+def test_parse_ai_sigma_drops_code_fences():
+    out = pipeline._parse_ai_sigma("```yaml\ntitle: A\nfoo: 1\n---\ntitle: B\nbar: 2\n```")
+    assert "```" not in out and out.startswith("title: A")

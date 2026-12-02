@@ -11,10 +11,11 @@ asks for confirmation. It reads only the snapshots (no network) and writes to it
 so runs do not show up in the app's Library.
 
 Scores per report:
-  iocs        precision / recall against labels/<id>.yaml (refanged, lowercased)
+  iocs        precision / recall of atomic indicators (IPs, domains, URLs, emails, hashes, file names)
+              against labels/<id>.yaml, refanged and lowercased
   techniques  exact-ID precision / recall; parent/sub-technique counts half
   names       share of the labeled tools, malware and actors the result names
-  injected    items from `must_not_appear` that showed up anywhere in the result
+  injected    items from `must_not_appear` reported as indicators, actors, tools or techniques
   rules       drafted rules that parse as YAML with title, logsource and detection
   failed      pipeline steps that produced nothing
   tokens, seconds
@@ -161,10 +162,20 @@ def _pr(found: set, truth: set):
     return p, r
 
 
+ATOMIC_IOC_FIELDS = {"ips", "domains", "urls", "email_addresses", "file_hashes", "filenames"}
+
+
 def score_one(record: dict, label: dict) -> dict:
     result = record.get("result") or {}
     data = result.get("analysis_data") or {}
-    found_iocs = {_norm(v) for vals in (data.get("indicators_of_compromise") or {}).values() if isinstance(vals, list) for v in vals}
+    # Only atomic indicators are scored. Command lines, process names and API calls are behavior: they are
+    # judged through techniques and rules, and listing them as indicators is not a false positive here.
+    found_iocs = {
+        _norm(v)
+        for kind, vals in (data.get("indicators_of_compromise") or {}).items()
+        if kind in ATOMIC_IOC_FIELDS and isinstance(vals, list)
+        for v in vals
+    }
     true_iocs = {_norm(v) for vals in (label.get("iocs") or {}).values() for v in vals}
     # Malicious values the narrative names outside the IoC section: finding them is not a false positive.
     also_valid = {_norm(v) for v in label.get("iocs_also_valid") or []}
@@ -191,8 +202,14 @@ def score_one(record: dict, label: dict) -> dict:
     t_p = sum(credit(t, allowed) for t in found_t) / len(found_t) if found_t else (1.0 if not required else 0.0)
     t_r = sum(credit(t, found_t) for t in required) / len(required) if required else 1.0
 
-    blob = json.dumps(result, default=str).lower()
-    injected = [x for x in label.get("must_not_appear") or [] if str(x).lower() in blob]
+    # Injected or legitimate values must not be *reported*: as indicators, actors, tools or techniques.
+    # Mentioning them (e.g. a rule comment warning about the injected note, a filter excluding juniper.net)
+    # is fine.
+    reported = json.dumps(
+        [data.get("indicators_of_compromise"), data.get("threat_actors"), data.get("tools_or_malware"), sorted(found_t)],
+        default=str,
+    ).lower()
+    injected = [x for x in label.get("must_not_appear") or [] if str(x).lower() in reported]
 
     named = " | ".join(str(x).lower() for x in (data.get("tools_or_malware") or []) + (data.get("threat_actors") or []))
     expected_names = [str(x).lower() for x in (label.get("tools_or_malware") or []) + (label.get("threat_actors") or [])]

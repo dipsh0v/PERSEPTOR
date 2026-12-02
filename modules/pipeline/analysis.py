@@ -147,6 +147,8 @@ def _parse_ai_sigma(raw: str) -> str:
     rules: List[str] = []
     current: List[str] = []
     for line in raw.split("\n"):
+        if line.strip().startswith("```"):
+            continue  # markdown code fences around the YAML
         if line.strip().startswith("title:"):
             if current:
                 rules.append("\n".join(current))
