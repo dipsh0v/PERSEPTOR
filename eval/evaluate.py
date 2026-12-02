@@ -102,6 +102,13 @@ def run(args):
     key = os.environ.get("PERSEPTOR_EVAL_KEY")
     if not key:
         raise SystemExit("Set PERSEPTOR_EVAL_KEY to the API key to evaluate with.")
+    run_id = args.name or f"{datetime.now():%Y%m%d-%H%M}-{args.provider}-{args.model}".replace("/", "_")
+    out_dir = os.path.join(RESULTS, run_id)
+    os.makedirs(out_dir, exist_ok=True)
+    # Before any PERSEPTOR module is imported: config reads these once. The Sigma index is shared.
+    os.environ["DATABASE_PATH"] = os.path.join(out_dir, "eval.db")
+    os.environ.setdefault("SIGMA_INDEX_PATH", os.path.join(ROOT, "data", "sigma_index.pickle"))
+
     reports = [r for r in _reports() if r["id"] in _manifest() and (not args.only or r["id"] in args.only)]
     sizes = {r["id"]: len(_source_for(r["id"]).text) for r in reports}
     approx_tokens = sum(sizes.values()) // 4
@@ -109,11 +116,6 @@ def run(args):
     print("Each report makes 6 model calls; the text is sent to 3 of them.")
     if not args.yes and input("Run? [y/N] ").strip().lower() != "y":
         return
-
-    run_id = args.name or f"{datetime.now():%Y%m%d-%H%M}-{args.provider}-{args.model}".replace("/", "_")
-    out_dir = os.path.join(RESULTS, run_id)
-    os.makedirs(out_dir, exist_ok=True)
-    os.environ["DATABASE_PATH"] = os.path.join(out_dir, "eval.db")  # before any module reads config
 
     from modules.database import TokenUsageRepository, init_db
     from modules.pipeline import analysis as pipeline

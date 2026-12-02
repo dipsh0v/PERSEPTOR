@@ -63,6 +63,10 @@ EFFORT = {
 }
 
 
+# Output budget per call, thinking included. Big enough that adaptive thinking doesn't crowd out the answer.
+MAX_OUTPUT_TOKENS = 32000
+
+
 def _cache_key(op: str, provider_name: str, model_name, *inputs: str) -> str:
     """The whole input goes into the key: two reports that share a page header must not share results."""
     return ResponseCache._make_key(op, PROMPT_VERSION, provider_name, model_name or "", *inputs)
@@ -70,7 +74,7 @@ def _cache_key(op: str, provider_name: str, model_name, *inputs: str) -> str:
 
 def _call(ai: AIProvider, messages, endpoint: str, effort: str, temperature: float = 0.1) -> AIResponse:
     try:
-        response = ai.generate(messages, temperature=temperature, effort=effort)
+        response = ai.generate(messages, temperature=temperature, effort=effort, max_tokens=MAX_OUTPUT_TOKENS)
     except ModelOutputError as e:
         _track_usage(e.response, endpoint)  # a cut-off answer still cost tokens
         raise

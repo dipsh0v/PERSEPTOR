@@ -49,7 +49,7 @@ logger = get_logger("pipeline.analysis")
 Event = Dict[str, object]
 MIN_TEXT_CHARS = 50
 SIEM_PLATFORMS = ("splunk", "qradar", "elastic", "sentinel")
-AI_TIMEOUT = 300
+AI_TIMEOUT = 900  # seconds per model step
 LOCAL_TIMEOUT = 120
 
 
