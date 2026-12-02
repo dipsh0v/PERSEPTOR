@@ -17,9 +17,12 @@ def create_session():
     try:
         data = request.get_json()
         api_key = data.get("api_key", "")
+        provider = data.get("provider", "openai")
+        if provider == "ollama":
+            api_key = "local"  # a local server needs no key; the session only remembers the choice
         if not api_key:
             return jsonify({"error": "api_key is required"}), 400
-        return jsonify(session_manager.create_session(api_key, data.get("provider", "openai"), data.get("model")))
+        return jsonify(session_manager.create_session(api_key, provider, data.get("model")))
     except Exception as e:
         logger.error(f"Error creating session: {e}")
         return jsonify({"error": str(e)}), 500
@@ -40,17 +43,14 @@ def destroy_session():
 
 @bp.route("/api/session/usage", methods=["GET"])
 def get_usage():
-    """Token usage across all sessions, with a rough cost estimate."""
+    """Token usage and cost across all sessions. Calls to models without a known price add no cost."""
     try:
         summary = TokenUsageRepository.get_usage_summary(None)
-        prompt_tokens = summary.get("total_prompt_tokens", 0)
-        completion_tokens = summary.get("total_completion_tokens", 0)
-        # Rough blended price: $0.002 / 1K input, $0.008 / 1K output.
-        estimated_cost = prompt_tokens / 1000 * 0.002 + completion_tokens / 1000 * 0.008
         return jsonify({
-            "total_prompt_tokens": prompt_tokens,
-            "total_completion_tokens": completion_tokens,
-            "total_cost": round(estimated_cost, 6),
+            "total_prompt_tokens": summary.get("total_prompt_tokens", 0),
+            "total_completion_tokens": summary.get("total_completion_tokens", 0),
+            "total_cost": summary.get("total_cost_usd", 0),
+            "unpriced_requests": summary.get("unpriced_requests", 0),
             "request_count": summary.get("total_requests", 0),
         })
     except Exception as e:

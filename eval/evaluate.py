@@ -118,31 +118,40 @@ def run(args):
     if not args.yes and input("Run? [y/N] ").strip().lower() != "y":
         return
 
-    from modules.database import TokenUsageRepository, init_db
+    from modules.database import init_db
+    from modules.llm import Engine
     from modules.pipeline import analysis as pipeline
 
     init_db()
-    engine = pipeline.Engine(api_key=key, provider=args.provider, model=args.model)
     corpus = os.path.join(ROOT, "Global_Sigma_Rules")
+    total = 0.0
     for r in reports:
-        before = TokenUsageRepository.get_usage_summary(None)
+        engine = Engine(provider=args.provider, model=args.model, api_key=key)  # a ledger per report
         started = time.time()
         result, messages = None, []
-        for e in pipeline.analyze(_source_for(r["id"]), engine, corpus):
+        for e in pipeline.execute(_given(_source_for(r["id"])), engine, corpus):
             messages.append(f"{e['progress']:>3}% {e['message']}")
             if e["stage"] == "complete":
                 result = e["data"]
-        after = TokenUsageRepository.get_usage_summary(None)
+        usage = engine.ledger.summary()
+        total += usage["cost_usd"] or 0
         record = {
             "id": r["id"], "provider": args.provider, "model": args.model,
             "seconds": round(time.time() - started, 1),
-            "prompt_tokens": after.get("total_prompt_tokens", 0) - before.get("total_prompt_tokens", 0),
-            "completion_tokens": after.get("total_completion_tokens", 0) - before.get("total_completion_tokens", 0),
+            "prompt_tokens": usage["input_tokens"], "completion_tokens": usage["output_tokens"],
+            "cost_usd": usage["cost_usd"], "usage": usage,
             "progress": messages, "result": result,
         }
         json.dump(record, open(os.path.join(out_dir, f"{r['id']}.json"), "w", encoding="utf-8"), indent=2, default=str)
-        print(f"  {r['id']}: {record['seconds']}s, {record['completion_tokens']:,} output tokens")
-    print(f"\nResults in {out_dir}\nScore with: uv run python eval/evaluate.py score {out_dir}")
+        cost = f", ${usage['cost_usd']:.4f}" if usage["cost_usd"] is not None else ""
+        print(f"  {r['id']}: {record['seconds']}s, {record['completion_tokens']:,} output tokens{cost}")
+    print(f"\nTotal ${total:.4f}. Results in {out_dir}\nScore with: uv run python eval/evaluate.py score {out_dir}")
+
+
+def _given(source):
+    """An acquire step for a report already on disk."""
+    return source
+    yield  # makes this a generator
 
 
 # ─── score ────────────────────────────────────────────────────────────────

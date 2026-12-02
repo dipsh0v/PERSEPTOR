@@ -9,6 +9,8 @@ report and hand back a `Source`; everything after that is the same.
     yield from analyze(source, engine, corpus_dir)
 
 The HTTP layer turns events into Server-Sent Events; nothing here knows about Flask.
+Model calls go through the run's Engine; its ledger holds what they cost, and cancelling it
+(when the client goes away) stops the remaining calls.
 """
 
 import json
@@ -20,13 +22,12 @@ from datetime import datetime
 from typing import Dict, Generator, List, Optional
 
 from modules.ai_engine import (
-    convert_sigma_to_siem_queries,
-    extract_iocs_ttps_gpt,
-    generate_atomic_tests_from_sigma,
-    generate_more_sigma_rules_from_article,
-    generate_threat_hunting_queries,
-    safe_json_parse,
+    atomic_tests,
+    draft_sigma_rules,
+    extract_iocs_ttps,
+    hunting_queries,
     summarize_threat_report,
+    translate_to_siem,
 )
 from modules.content_fetcher import (
     extract_image_urls_static,
@@ -35,11 +36,11 @@ from modules.content_fetcher import (
     get_dynamic_image_urls,
     ocr_available,
 )
-from modules.database import ReportRepository
+from modules.database import ReportRepository, TokenUsageRepository
+from modules.llm import Engine
 from modules.logging_config import get_logger
 from modules.mitre_mapping import get_mitre_tags, get_tactic_summary, map_iocs_to_mitre
 from modules.pipeline.fetch import fetch_article
-from modules.pipeline.output_validator import OutputValidator
 from modules.security import sanitize_for_json
 from modules.sigma_generator import generate_sigma_rules_for_analysis, sigma_rules_to_yaml
 from modules.sigma_matcher import flatten_matches, match_report
@@ -49,7 +50,7 @@ logger = get_logger("pipeline.analysis")
 Event = Dict[str, object]
 MIN_TEXT_CHARS = 50
 SIEM_PLATFORMS = ("splunk", "qradar", "elastic", "sentinel")
-AI_TIMEOUT = 900  # seconds per model step
+AI_TIMEOUT = 960  # seconds per model step (the call itself times out at 900)
 LOCAL_TIMEOUT = 120
 
 
@@ -66,17 +67,6 @@ class Source:
     @property
     def combined(self) -> str:
         return self.text + ("\n\n[IMAGE_OCR_SECTION]\n" + self.ocr_text if self.ocr_text else "")
-
-
-@dataclass
-class Engine:
-    api_key: str
-    provider: str
-    model: Optional[str]
-
-    @property
-    def kwargs(self) -> dict:
-        return {"api_key": self.api_key, "provider_name": self.provider, "model_name": self.model}
 
 
 def event(stage: str, progress: int, message: str, data=None) -> Event:
@@ -137,33 +127,6 @@ def acquire_pdf(pdf_bytes: bytes, filename: str) -> Generator[Event, None, Sourc
 
 
 # ─── Steps 2–6: analyze ───────────────────────────────────────────────────
-
-
-def _parse_ai_sigma(raw: str) -> str:
-    """Keep only the YAML of the model's Sigma answer, one document per rule."""
-    if not raw or raw.startswith("Error"):
-        return ""
-    chatter = ("–––––––", "These rules can be further tuned", "Below are two Sigma rules", "This rule detects", "This query searches")
-    rules: List[str] = []
-    current: List[str] = []
-    for line in raw.split("\n"):
-        if line.strip().startswith("```"):
-            continue  # markdown code fences around the YAML
-        if line.strip().startswith("title:"):
-            if current:
-                rules.append("\n".join(current))
-            current = [line]
-        elif not any(c in line for c in chatter) and (current or line.strip()):
-            current.append(line)
-    if current:
-        rules.append("\n".join(current))
-    return "\n\n".join(rules)
-
-
-def _extract_iocs(source: Source, engine: Engine) -> dict:
-    raw = extract_iocs_ttps_gpt(source.combined, **engine.kwargs)
-    ok, parsed = OutputValidator.validate_json(raw)
-    return parsed if ok and isinstance(parsed, dict) else safe_json_parse(raw)
 
 
 def _public_analysis(analysis_data: dict) -> dict:
@@ -236,11 +199,9 @@ def _read_with_ai(source: Source, engine: Engine, run: _Run) -> Generator[Event,
     """Summary, IoC/TTP extraction and AI Sigma drafts, in parallel."""
     yield event("ai_parallel", 22, "Starting parallel AI analysis...")
     with ThreadPoolExecutor(max_workers=3) as pool:
-        f_summary = pool.submit(summarize_threat_report, text=source.combined, **engine.kwargs)
-        f_iocs = pool.submit(_extract_iocs, source, engine)
-        f_sigma = pool.submit(
-            generate_more_sigma_rules_from_article, article_text=source.text, images_ocr_text=source.ocr_text, **engine.kwargs
-        )
+        f_summary = pool.submit(summarize_threat_report, source.combined, engine)
+        f_iocs = pool.submit(extract_iocs_ttps, source.combined, engine)
+        f_sigma = pool.submit(draft_sigma_rules, source.text, source.ocr_text, engine)
         yield event("threat_summary", 25, "AI analyzing threat landscape...")
         yield event("ioc_extraction", 25, "AI extracting IoCs and TTPs...")
         yield event("ai_sigma", 25, "AI generating Sigma rules...")
@@ -260,7 +221,7 @@ def _read_with_ai(source: Source, engine: Engine, run: _Run) -> Generator[Event,
             yield event("ioc_done", 50, f"IoC extraction failed: {run.fail('iocs', e)}")
 
         try:
-            run.ai_sigma = _parse_ai_sigma(f_sigma.result(timeout=AI_TIMEOUT))
+            run.ai_sigma = f_sigma.result(timeout=AI_TIMEOUT)
         except Exception as e:
             yield event("ai_sigma_done", 52, f"Sigma drafting failed: {run.fail('sigma', e)}")
 
@@ -336,10 +297,8 @@ def _queries(engine: Engine, run: _Run) -> Generator[Event, None, None]:
     drafts = run.all_sigma
     ttps, iocs = _hunting_inputs(run.analysis_data)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        f_siem = pool.submit(convert_sigma_to_siem_queries, sigma_rules=drafts, **engine.kwargs) if len(drafts.strip()) >= 20 else None
-        f_hunt = pool.submit(
-            generate_threat_hunting_queries, threat_summary=run.threat_summary, ttps_summary=ttps, iocs_summary=iocs, **engine.kwargs
-        )
+        f_siem = pool.submit(translate_to_siem, drafts, engine) if len(drafts.strip()) >= 20 else None
+        f_hunt = pool.submit(hunting_queries, run.threat_summary, ttps, iocs, engine)
         if f_siem is None:
             yield event("siem_done", 88, "No Sigma drafts to translate")
         else:
@@ -362,13 +321,13 @@ def _tests(engine: Engine, run: _Run) -> Generator[Event, None, None]:
         return
     yield event("atomic_tests", 93, "Generating Atomic Red Team test scenarios...")
     try:
-        run.atomic_tests = generate_atomic_tests_from_sigma(sigma_rules=drafts, threat_context=run.threat_summary, **engine.kwargs)
+        run.atomic_tests = atomic_tests(drafts, run.threat_summary, engine)
         yield event("atomic_tests_done", 97, f"Generated {len(run.atomic_tests)} atomic test scenarios", {"atomic_tests": run.atomic_tests})
     except Exception as e:
         yield event("atomic_tests_done", 97, f"Atomic tests failed: {run.fail('atomic_tests', e)}", {"atomic_tests": []})
 
 
-def _result(run: _Run) -> dict:
+def _result(run: _Run, engine: Engine) -> dict:
     return sanitize_for_json({
         "threat_summary": run.threat_summary,
         "analysis_data": _public_analysis(run.analysis_data),
@@ -381,6 +340,7 @@ def _result(run: _Run) -> dict:
         "atomic_tests": run.atomic_tests,
         "sigma_matches": run.sigma_matches,
         "errors": run.errors,
+        "usage": engine.ledger.summary(),
     })
 
 
@@ -413,10 +373,13 @@ def analyze(source: Source, engine: Engine, corpus_dir: str) -> Generator[Event,
     yield from _tests(engine, run)
 
     yield event("finalizing", 98, "Compiling final report...")
-    result = _result(run)
+    result = _result(run, engine)
     report_id = _save(source, engine, result)
     if report_id:
         result["id"] = report_id
+    cost = result["usage"]["cost_usd"]
+    if cost:
+        logger.info(f"Run {engine.ledger.run_id}: {result['usage']['calls']} model calls, ${cost:.4f}")
     done = "Analysis complete" if not run.errors else f"Analysis complete with {len(run.errors)} failed step(s): {', '.join(run.errors)}"
     yield event("complete", 100, done, result)
 
@@ -426,8 +389,20 @@ def execute(acquire: Generator[Event, None, Source], engine: Engine, corpus_dir:
     try:
         source = yield from acquire
         yield from analyze(source, engine, corpus_dir)
+    except GeneratorExit:
+        engine.ledger.cancel()  # the client went away: no more model calls for this run
+        raise
     except SourceError as e:
         yield event("error", 0, str(e))
     except Exception as e:
         logger.error(f"Analysis error: {e}\n{traceback.format_exc()}")
         yield event("error", 0, str(e))
+    finally:
+        _record_usage(engine)
+
+
+def _record_usage(engine: Engine) -> None:
+    try:
+        TokenUsageRepository.record_run(engine.provider, engine.ledger.summary(), "analysis")
+    except Exception as e:
+        logger.error(f"Could not store model usage: {e}")

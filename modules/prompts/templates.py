@@ -1,6 +1,6 @@
 """
-PERSEPTOR v2.0 - Prompt Templates
-Chain-of-Thought (CoT) prompts with structured reasoning for each analysis step.
+Instructions for each model step. The output format comes from the step's Pydantic schema
+(modules/llm/schemas.py), so prompts describe the task, not the JSON.
 """
 
 
@@ -29,7 +29,7 @@ class PromptTemplates:
         "- Host indicators (file hashes, registry keys, mutex names, process names)\n"
         "- Behavioral indicators (TTPs, attack patterns, command sequences)\n"
         "- Malware families and APT group naming conventions\n\n"
-        "You always output valid, parseable JSON. You refang defanged indicators."
+        "You refang defanged indicators."
     )
 
     DETECTION_ENGINEER_SYSTEM = (
@@ -49,8 +49,7 @@ class PromptTemplates:
         "- IBM QRadar AQL (Ariel Query Language)\n"
         "- Elasticsearch KQL/Lucene query syntax\n"
         "- Microsoft Sentinel KQL (Kusto Query Language)\n\n"
-        "You produce syntactically correct, performance-optimized queries. "
-        "You ALWAYS respond with ONLY valid JSON - no explanations, no markdown."
+        "You produce syntactically correct, performance-optimized queries."
     )
 
     # ─── Chain-of-Thought User Prompts ───────────────────────────────────
@@ -178,36 +177,6 @@ THIS IS ONE OF THE MOST IMPORTANT FIELDS. Threat reports always mention tools an
 - Every entry MUST appear in the source text — do NOT fabricate names
 - If the report mentions 5 different malware families, you MUST list all 5
 
-Return a VALID JSON with this exact structure:
-{{
-  "sigma_title": "Descriptive title for Sigma rule based on the threat",
-  "sigma_description": "Detailed description of what the rule should detect",
-  "indicators_of_compromise": {{
-    "ips": [],
-    "domains": [],
-    "urls": [],
-    "email_addresses": [],
-    "file_hashes": [],
-    "filenames": [],
-    "registry_keys": [],
-    "process_names": [],
-    "malicious_commands": []
-  }},
-  "ttps": [{{"mitre_id": "TXXXX.XXX", "technique_name": "", "tactic": "", "description": "Specific evidence from the report that supports this mapping"}}],
-  "suspicious_patterns": [],
-  "process_chains": [],
-  "cves": [],
-  "tools_or_malware": [],
-  "threat_actors": [],
-  "campaigns": [],
-  "malicious_execution_chains": [],
-  "image_based_indicators": [],
-  "obfuscations_refanged": [],
-  "confidence_level": "high/medium/low",
-  "notes": ""
-}}
-
-IMPORTANT: Return ONLY the JSON object. No text before or after.
 IMPORTANT: Quality over quantity. 5 real IoCs are infinitely better than 30 contaminated ones.
 IMPORTANT: EVERY item you return MUST appear verbatim in the source text. Do NOT fabricate, guess, or hallucinate any indicators. If a hash, domain, IP, or tool name does not literally appear in the text above, do NOT include it.
 IMPORTANT: tools_or_malware MUST NOT be empty if the report discusses any malware, backdoors, loaders, or hacking tools. Read the text carefully and extract ALL named malware families and tools.
@@ -247,7 +216,7 @@ Each rule MUST have:
 - description: what this rule detects and WHY it's suspicious
 - references: leave empty array
 - author: PERSEPTOR
-- date: 2025/01/01
+- date: {today}
 - tags: proper MITRE format (attack.initial_access, attack.t1566.001)
 - logsource: with correct category/product/service
 - detection: selection + filter + condition using proper Sigma modifiers (contains, endswith, startswith, re, all)
@@ -261,7 +230,10 @@ STEP 4 - QUALITY CHECK:
 - YAML syntax is correct (proper indentation, no tabs, correct list formats)
 - Field names match SigmaHQ standards (CommandLine not commandline, Image not image)
 
-OUTPUT FORMAT: Valid YAML only. Multiple rules separated with '---'. No text before or after.
+OUTPUT: put each complete rule, as YAML text, in its own item of `rules`. No markdown fences.
+
+Example of a well-formed rule:
+{example}
 
 Article text:
 {article_text}
@@ -300,15 +272,7 @@ For each query include:
 SIGMA RULES:
 {sigma_rules}
 
-RESPOND WITH ONLY THIS JSON STRUCTURE:
-{{
-  "splunk": {{"description": "...", "query": "...", "notes": "..."}},
-  "qradar": {{"description": "...", "query": "...", "notes": "..."}},
-  "elastic": {{"description": "...", "query": "...", "notes": "..."}},
-  "sentinel": {{"description": "...", "query": "...", "notes": "..."}}
-}}
-
-NO OTHER TEXT. ONLY THE JSON OBJECT."""
+"""
 
     # ─── Atomic Red Team Test Scenario Generation ─────────────────────────
 
@@ -364,45 +328,7 @@ SIGMA RULES TO CREATE TESTS FOR:
 THREAT CONTEXT FROM REPORT:
 {threat_context}
 
-RESPOND WITH ONLY THIS JSON ARRAY (no other text):
-[
-  {{
-    "sigma_rule_title": "Title of the Sigma rule this test validates",
-    "test_name": "Descriptive name for the atomic test",
-    "description": "What this test does and why it validates the detection",
-    "mitre_technique": "TXXXX.XXX",
-    "platforms": ["windows"],
-    "privilege_required": "user|admin|SYSTEM",
-    "prerequisites": ["List of required tools/configurations"],
-    "executor": {{
-      "type": "powershell|cmd|bash|manual",
-      "steps": [
-        "Step 1: Detailed instruction with exact command",
-        "Step 2: Next step...",
-        "Step 3: ..."
-      ],
-      "command": "The primary command to execute (copy-pasteable)",
-      "elevation_required": false
-    }},
-    "expected_detection": {{
-      "log_source": "Windows Security / Sysmon / etc.",
-      "event_ids": ["4688", "1"],
-      "key_fields": {{"FieldName": "expected value pattern"}},
-      "sigma_condition_match": "Brief explanation of which Sigma condition this triggers"
-    }},
-    "cleanup": {{
-      "command": "Command to reverse all changes",
-      "description": "What the cleanup does"
-    }},
-    "real_world_reference": {{
-      "threat_actors": ["APT groups that use this technique"],
-      "malware_families": ["Malware that exhibits this behavior"],
-      "mitre_url": "https://attack.mitre.org/techniques/TXXXX/XXX/",
-      "atomic_red_team_id": "Official ART test ID if exists, otherwise null"
-    }},
-    "safety_notes": "Any warnings about AV triggers, system impact, etc."
-  }}
-]"""
+"""
 
     # ─── Threat Hunting ──────────────────────────────────────────────────
 
@@ -415,8 +341,7 @@ RESPOND WITH ONLY THIS JSON ARRAY (no other text):
         "- Each query should be a self-contained investigation playbook\n"
         "- Include inline comments explaining each section\n"
         "- Mark tunable thresholds and environment-specific values with [CUSTOMIZE]\n"
-        "- Queries must be syntactically correct and production-ready\n"
-        "- You ALWAYS respond with ONLY valid JSON - no explanations, no markdown."
+        "- Queries must be syntactically correct and production-ready"
     )
 
     THREAT_HUNTING_GENERATION_COT = """Generate comprehensive threat hunting queries based on the threat report analysis.
@@ -455,34 +380,5 @@ STEP 3 - PLATFORM-SPECIFIC OPTIMIZATION:
 - Elastic: Use KQL format with proper field names and boolean operators.
 - Sentinel: Use KQL with let statements, extend, summarize for correlation.
 
-RESPOND WITH ONLY THIS JSON STRUCTURE:
-{{
-  "hunting_hypothesis": "One sentence describing what we're hunting for",
-  "splunk": {{
-    "query": "Full SPL query with inline comments",
-    "description": "What this query hunts for",
-    "recommended_timerange": "e.g., Last 30 days",
-    "expected_results": "What to look for in results"
-  }},
-  "qradar": {{
-    "query": "Full AQL query with inline comments",
-    "description": "What this query hunts for",
-    "recommended_timerange": "e.g., LAST 30 DAYS",
-    "expected_results": "What to look for in results"
-  }},
-  "elastic": {{
-    "query": "Full KQL query with inline comments",
-    "description": "What this query hunts for",
-    "recommended_timerange": "e.g., now-30d",
-    "expected_results": "What to look for in results"
-  }},
-  "sentinel": {{
-    "query": "Full KQL query with inline comments",
-    "description": "What this query hunts for",
-    "recommended_timerange": "e.g., 30d",
-    "expected_results": "What to look for in results"
-  }}
-}}
-
-NO OTHER TEXT. ONLY THE JSON OBJECT."""
+"""
 

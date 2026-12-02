@@ -19,6 +19,8 @@ dependencies = [
     "openai>=2.0",
     "anthropic>=0.60",
     "google-genai>=1.30",
+    # Typed model calls and agents. Pinned to a release at least two weeks old; it ships almost daily.
+    "pydantic-ai-slim[anthropic,google,openai]==2.70.0",
     # Sigma, config, sessions
     "pyyaml>=6.0",
     "python-dotenv>=1.0",

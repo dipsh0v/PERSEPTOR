@@ -394,6 +394,32 @@ class TokenUsageRepository:
             conn.close()
 
     @staticmethod
+    def record_run(provider: str, summary: Dict, endpoint: str, session_id: Optional[str] = None):
+        """One row per model call of a run, from its Ledger summary."""
+        rows = [
+            (
+                session_id, provider, c["model"], c["input_tokens"], c["output_tokens"],
+                c["input_tokens"] + c["output_tokens"], endpoint, c["seconds"] * 1000,
+                summary["run_id"], c["step"], c["status"], c["cost_usd"], c["error"][:500],
+            )
+            for c in summary.get("by_step", [])
+        ]
+        if not rows:
+            return
+        conn = get_db_connection()
+        try:
+            conn.executemany(
+                """INSERT INTO token_usage
+                   (session_id, provider, model, prompt_tokens, completion_tokens, total_tokens,
+                    endpoint, latency_ms, run_id, step, status, cost_usd, error)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                rows,
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    @staticmethod
     def get_usage_summary(session_id: Optional[str] = None) -> Dict:
         """Get aggregated usage statistics."""
         conn = get_db_connection()
@@ -405,7 +431,9 @@ class TokenUsageRepository:
                         SUM(prompt_tokens) as total_prompt_tokens,
                         SUM(completion_tokens) as total_completion_tokens,
                         SUM(total_tokens) as total_tokens,
-                        AVG(latency_ms) as avg_latency_ms
+                        AVG(latency_ms) as avg_latency_ms,
+                        SUM(cost_usd) as total_cost_usd,
+                        SUM(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END) as unpriced_requests
                        FROM token_usage WHERE session_id = ?""",
                     (session_id,),
                 ).fetchone()
@@ -416,7 +444,9 @@ class TokenUsageRepository:
                         SUM(prompt_tokens) as total_prompt_tokens,
                         SUM(completion_tokens) as total_completion_tokens,
                         SUM(total_tokens) as total_tokens,
-                        AVG(latency_ms) as avg_latency_ms
+                        AVG(latency_ms) as avg_latency_ms,
+                        SUM(cost_usd) as total_cost_usd,
+                        SUM(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END) as unpriced_requests
                        FROM token_usage"""
                 ).fetchone()
 
@@ -426,6 +456,8 @@ class TokenUsageRepository:
                 "total_completion_tokens": row["total_completion_tokens"] or 0,
                 "total_tokens": row["total_tokens"] or 0,
                 "avg_latency_ms": round(row["avg_latency_ms"] or 0, 1),
+                "total_cost_usd": round(row["total_cost_usd"] or 0, 6),
+                "unpriced_requests": row["unpriced_requests"] or 0,
             }
         finally:
             conn.close()

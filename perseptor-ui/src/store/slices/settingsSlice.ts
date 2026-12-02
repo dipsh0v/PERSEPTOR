@@ -23,12 +23,14 @@ export interface ProviderInfo {
   models: ModelInfo[];
   key_prefix: string;
   live?: boolean; // true when the list came from the provider's Models API
+  needs_key?: boolean; // false for local models (Ollama)
 }
 
 export interface TokenUsage {
   total_prompt_tokens: number;
   total_completion_tokens: number;
-  total_cost: number;
+  total_cost: number; // USD, from each model's price; calls to unpriced models add nothing
+  unpriced_requests?: number;
   request_count: number;
 }
 

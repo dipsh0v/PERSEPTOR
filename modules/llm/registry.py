@@ -1,11 +1,9 @@
 """
-PERSEPTOR v2.1 - Live Model Registry
-Fetches the current model lists from the OpenAI, Anthropic and Gemini Models APIs so the
-model picker always shows the newest models without code changes.
+Which models each provider offers, for the model picker.
 
-Lists are cached per (provider, api key) for MODEL_LIST_TTL seconds (default 6h).
-When no usable key is available or the API call fails, the static fallback list
-defined in each provider module is returned instead.
+OpenAI, Anthropic and Gemini lists come live from their Models APIs; Ollama's from the local
+server. Lists are cached per (provider, key) for MODEL_LIST_TTL seconds (default 6h). Without a
+usable key, or when the call fails, a short static list is returned instead.
 """
 
 import os
@@ -15,10 +13,35 @@ import threading
 import hashlib
 from typing import Dict, List, Optional, Tuple
 
-from modules.ai.base_provider import ModelInfo
+from dataclasses import asdict, dataclass
+
+import requests
+
 from modules.logging_config import get_logger
 
-logger = get_logger("ai.models")
+logger = get_logger("llm.models")
+
+
+@dataclass
+class ModelInfo:
+    provider: str
+    model_id: str
+    display_name: str
+    tier: str  # "flagship", "efficient", "reasoning", "local"
+    max_tokens: int = 128000
+    supports_streaming: bool = True
+    supports_temperature: bool = True
+    cost_per_1k_input: float = 0.0
+    cost_per_1k_output: float = 0.0
+
+
+# Used when the request names no model.
+DEFAULT_MODELS = {
+    "openai": "gpt-4.1-2025-04-14",
+    "anthropic": "claude-opus-5-5",
+    "google": "gemini-2.5-flash",
+    "ollama": os.environ.get("OLLAMA_MODEL", "gpt-oss:20b"),
+}
 
 CACHE_TTL_SECONDS = int(os.environ.get("MODEL_LIST_TTL", str(6 * 3600)))
 MAX_OPENAI_MODELS = 12
@@ -235,20 +258,51 @@ def _fetch_google(api_key: str) -> List[ModelInfo]:
     return models
 
 
+# ─── Ollama ─────────────────────────────────────────────────────────────────
+
+
+def ollama_root() -> str:
+    """The Ollama server (OLLAMA_BASE_URL may end in /v1, the OpenAI-compatible path)."""
+    url = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434/v1").rstrip("/")
+    return url[:-3] if url.endswith("/v1") else url
+
+
+def _fetch_ollama(_key: str = "") -> List[ModelInfo]:
+    # A server the user configured, not report content: no SSRF guard here, on purpose.
+    resp = requests.get(f"{ollama_root()}/api/tags", timeout=3)
+    resp.raise_for_status()
+    return [
+        ModelInfo(provider="ollama", model_id=m["name"], display_name=m["name"], tier="local",
+                  max_tokens=128000, supports_temperature=True)
+        for m in resp.json().get("models", [])
+    ]
+
+
 _FETCHERS = {"openai": _fetch_openai, "anthropic": _fetch_anthropic, "google": _fetch_google}
 
 
+_STATIC = {
+    "openai": [
+        ModelInfo("openai", "gpt-5", "GPT-5", "flagship", 400000, True, False, 0.00125, 0.010),
+        ModelInfo("openai", "gpt-5-mini", "GPT-5 Mini", "efficient", 400000, True, False, 0.00025, 0.002),
+        ModelInfo("openai", "gpt-4.1-2025-04-14", "GPT-4.1", "flagship", 128000, True, True, 0.002, 0.008),
+    ],
+    "anthropic": [
+        ModelInfo("anthropic", "claude-opus-5-5", "Claude Opus 5.5", "flagship", 1000000, True, False, 0.004, 0.020),
+        ModelInfo("anthropic", "claude-sonnet-5-5", "Claude Sonnet 5.5", "flagship", 1000000, True, False, 0.002, 0.010),
+        ModelInfo("anthropic", "claude-haiku-5-5", "Claude Haiku 5.5", "efficient", 1000000, True, False, 0.0001, 0.0005),
+    ],
+    "google": [
+        ModelInfo("google", "gemini-2.5-pro", "Gemini 2.5 Pro", "flagship", 1000000, True, True, 0.00125, 0.010),
+        ModelInfo("google", "gemini-2.5-flash", "Gemini 2.5 Flash", "efficient", 1000000, True, True, 0.0003, 0.0025),
+        ModelInfo("google", "gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite", "efficient", 1000000, True, True, 0.0001, 0.0004),
+    ],
+    "ollama": [],
+}
+
+
 def _static_models(provider: str) -> List[ModelInfo]:
-    if provider == "openai":
-        from modules.ai.openai_provider import OPENAI_MODELS
-        return OPENAI_MODELS.copy()
-    if provider == "anthropic":
-        from modules.ai.anthropic_provider import ANTHROPIC_MODELS
-        return ANTHROPIC_MODELS.copy()
-    if provider == "google":
-        from modules.ai.google_provider import GOOGLE_MODELS
-        return GOOGLE_MODELS.copy()
-    return []
+    return list(_STATIC.get(provider, []))
 
 
 def get_models(provider: str, api_key: Optional[str] = None, force_refresh: bool = False) -> Tuple[List[ModelInfo], bool]:
@@ -256,6 +310,12 @@ def get_models(provider: str, api_key: Optional[str] = None, force_refresh: bool
     Return (models, is_live) for a provider.
     Uses the given key, else the provider key from the environment.
     """
+    if provider == "ollama":
+        try:
+            return _fetch_ollama(), True
+        except Exception as e:
+            logger.info(f"Ollama not reachable at {ollama_root()}: {e}")
+            return [], False
     fetcher = _FETCHERS.get(provider)
     if not fetcher:
         return _static_models(provider), False
@@ -288,12 +348,32 @@ def get_models(provider: str, api_key: Optional[str] = None, force_refresh: bool
     return models, True
 
 
-def find_model(provider: str, model_id: str) -> Optional[ModelInfo]:
-    """Look up a model in any cached live list for the provider."""
-    with _cache_lock:
-        for key, (_, models) in _cache.items():
-            if key.startswith(provider + ":"):
-                for m in models:
-                    if m.model_id == model_id:
-                        return m
-    return None
+# ─── Picker data ────────────────────────────────────────────────────────────
+
+_PROVIDER_META = [
+    ("openai", "OpenAI", "sk-"),
+    ("anthropic", "Anthropic", "sk-ant-"),
+    ("google", "Google Gemini", "AIza"),
+    ("ollama", "Ollama (local)", ""),
+]
+
+
+def get_available_providers(api_keys: Optional[Dict[str, str]] = None, force_refresh: bool = False) -> List[Dict]:
+    """
+    Providers and their models for the UI: {provider, display_name, models, key_prefix, live}.
+    `api_keys` (provider → key) lets a connected session fetch its provider's live list.
+    """
+    api_keys = api_keys or {}
+    out = []
+    for name, display_name, key_prefix in _PROVIDER_META:
+        models, live = get_models(name, api_keys.get(name), force_refresh=force_refresh)
+        fields = ("model_id", "display_name", "tier", "max_tokens", "supports_streaming", "cost_per_1k_input", "cost_per_1k_output")
+        out.append({
+            "provider": name,
+            "display_name": display_name,
+            "models": [{k: v for k, v in asdict(m).items() if k in fields} for m in models],
+            "key_prefix": key_prefix,
+            "live": live,
+            "needs_key": name != "ollama",
+        })
+    return out

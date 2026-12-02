@@ -37,6 +37,8 @@ def get_db_connection() -> sqlite3.Connection:
 REPORT_JSON_COLUMNS = ("atomic_tests", "mitre_mapping", "sigma_match", "hunting_queries", "ioc_sigma_rules", "errors")
 # The text the analysis read (article, tables, OCR), kept so a report can be re-run or evaluated.
 REPORT_TEXT_COLUMNS = ("source_text",)
+# Model call details added to token_usage after the first schema.
+USAGE_COLUMNS = (("run_id", "TEXT"), ("step", "TEXT"), ("status", "TEXT"), ("cost_usd", "REAL"), ("error", "TEXT"))
 
 
 def init_db():
@@ -134,6 +136,12 @@ def init_db():
             )
         """)
 
+        # Per-call model usage (Phase 1): which run and step, how it ended, what it cost.
+        existing = {r[1] for r in cursor.execute("PRAGMA table_info(token_usage)")}
+        for column, kind in USAGE_COLUMNS:
+            if column not in existing:
+                cursor.execute(f"ALTER TABLE token_usage ADD COLUMN {column} {kind}")
+
         # Indexes for performance
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_reports_timestamp ON analysis_reports(timestamp)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_reports_url ON analysis_reports(url)")
@@ -143,6 +151,7 @@ def init_db():
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_sessions_expires ON user_sessions(expires_at)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_usage_session ON token_usage(session_id)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_usage_timestamp ON token_usage(timestamp)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_usage_run ON token_usage(run_id)")
 
         # Record schema version
         cursor.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (1)")

@@ -6,8 +6,9 @@ from datetime import datetime
 
 from flask import Blueprint, jsonify, request
 
-from modules.ai.provider_factory import get_available_providers
 from modules.config import config
+from modules.llm import PROVIDERS
+from modules.llm.registry import get_available_providers
 from modules.session_manager import session_manager
 
 from .common import SIGMA_CORPUS_DIR
@@ -34,7 +35,7 @@ def health_check():
         "default_model": config.default_model,
         "sigma_rules_loaded": sigma_count,
         "sigma_corpus": sigma_ref,
-        "available_providers": list(config.ai_providers.keys()),
+        "available_providers": list(PROVIDERS),
         "timestamp": datetime.now().isoformat(),
     })
 

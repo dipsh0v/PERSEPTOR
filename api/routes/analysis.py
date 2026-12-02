@@ -5,22 +5,11 @@ from flask import Blueprint, current_app, jsonify, request
 from modules.config import config
 from modules.middleware import rate_limit
 from modules.pipeline import analysis as pipeline
-from modules.security import validate_api_key, validate_url
+from modules.security import validate_url
 
-from .common import SIGMA_CORPUS_DIR, provider_params, sse_stream
+from .common import SIGMA_CORPUS_DIR, engine_from, sse_stream
 
 bp = Blueprint("analysis", __name__)
-
-
-def _engine(data) -> pipeline.Engine:
-    """Resolve the model credentials; raises ValueError with a user-facing message."""
-    api_key, provider, model = provider_params(data)
-    if not api_key:
-        raise ValueError("API key is required")
-    ok, error = validate_api_key(api_key)
-    if not ok:
-        raise ValueError(error)
-    return pipeline.Engine(api_key=api_key, provider=provider, model=model)
 
 
 @bp.route("/api/analyze/stream", methods=["POST", "OPTIONS"])
@@ -38,7 +27,7 @@ def analyze_url_stream():
         ok, error = validate_url(url)
         if not ok:
             raise ValueError(error)
-        engine = _engine(data)
+        engine = engine_from(data)
     except Exception as e:
         return jsonify({"error": str(e)}), 400
 
@@ -65,12 +54,8 @@ def analyze_pdf_stream():
             raise ValueError(f"PDF file exceeds {limit_mb}MB limit")
         if not pdf_bytes:
             raise ValueError("PDF file is empty")
-        engine = _engine({
-            "provider": request.form.get("provider", "openai"),
-            "model": request.form.get("model", None),
-            "api_key": request.form.get("api_key", ""),
-            "openai_api_key": request.form.get("openai_api_key", ""),
-        })
+        # Only the fields the form sent, so a connected session's provider and model still apply.
+        engine = engine_from({k: v for k in ("provider", "model", "api_key", "openai_api_key") if (v := request.form.get(k))})
     except Exception as e:
         return jsonify({"error": str(e)}), 400
 

@@ -113,7 +113,9 @@ Settings come from environment variables or `.env` in the project root. All of t
 | Variable | Default | |
 |---|---|---|
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY` | | Server-side keys; otherwise connect one on the Engine page |
-| `DEFAULT_AI_PROVIDER` / `DEFAULT_MODEL` | `openai` / `gpt-4.1-2025-04-14` | Used when a request doesn't name one |
+| `DEFAULT_AI_PROVIDER` / `DEFAULT_MODEL` | `openai` / the provider's default | Used when a request doesn't name one |
+| `OLLAMA_BASE_URL` / `OLLAMA_MODEL` | `http://localhost:11434/v1` / `gpt-oss:20b` | Local models through Ollama; no key needed. Start Ollama with a larger window (e.g. `OLLAMA_CONTEXT_LENGTH=32768`): its 4096-token default silently cuts long reports |
+| `MAX_RUN_COST_USD` | `5` | Most one analysis or Rule Lab request may spend; `0` for no limit |
 | `SECRET_KEY` | random per start | Encrypts stored keys. Set it to keep sessions across restarts |
 | `SESSION_EXPIRY_HOURS` | `24` | |
 | `BACKEND_HOST` / `BACKEND_PORT` | `127.0.0.1` / `5000` | Docker sets `0.0.0.0` inside the container |

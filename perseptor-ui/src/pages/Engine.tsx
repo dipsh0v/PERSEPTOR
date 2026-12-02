@@ -37,11 +37,12 @@ const Engine: React.FC = () => {
 
   const provider = s.availableProviders.find((p) => p.provider === s.aiProvider);
   const model = provider?.models.find((m) => m.model_id === s.selectedModel);
+  const local = provider?.needs_key === false;
 
   const connect = async (e: React.FormEvent) => {
     e.preventDefault();
     dispatch(clearSessionError());
-    const res = await dispatch(createSession({ apiKey: s.apiKey, provider: s.aiProvider, model: s.selectedModel }));
+    const res = await dispatch(createSession({ apiKey: local ? '' : s.apiKey, provider: s.aiProvider, model: s.selectedModel }));
     if (createSession.fulfilled.match(res) && next.next) navigate(next.next, { state: { start: next.start } });
   };
 
@@ -93,10 +94,29 @@ const Engine: React.FC = () => {
           <section className="panel">
             <header className="panel-head">
               <h2 className="lbl" style={{ color: 'var(--bone)' }}>
-                2 · Key
+                2 · {local ? 'Connect' : 'Key'}
               </h2>
               {s.isConnected && s.sessionExpiresAt && <span className="lbl">Session until {new Date(s.sessionExpiresAt).toLocaleString()}</span>}
             </header>
+            {local ? (
+              <form className="form-row" onSubmit={connect}>
+                <p className="body dim">
+                  {provider?.models.length
+                    ? 'Runs on this machine through Ollama. No key, and nothing leaves your computer.'
+                    : 'Ollama is not reachable, or has no models. Start it and pull one (ollama pull gpt-oss:20b), then refresh the list.'}
+                </p>
+                <div>
+                  <button type="submit" className="btn go" disabled={!model || s.sessionLoading}>
+                    {s.sessionLoading ? 'Connecting…' : s.isConnected ? 'Reconnect' : 'Connect'}
+                  </button>
+                </div>
+                {s.sessionError && (
+                  <p className="notice error" role="alert">
+                    {s.sessionError}
+                  </p>
+                )}
+              </form>
+            ) : (
             <form className="form-row" onSubmit={connect}>
               <label htmlFor="api-key" className="lbl">
                 {provider?.display_name || 'Provider'} API key
@@ -124,6 +144,7 @@ const Engine: React.FC = () => {
                 </p>
               )}
             </form>
+            )}
           </section>
         </div>
 
@@ -181,7 +202,7 @@ const Engine: React.FC = () => {
               <div className="grid-cells" style={{ gridTemplateColumns: 'repeat(2, minmax(0,1fr))', border: 0 }}>
                 {[
                   [s.tokenUsage.request_count.toLocaleString(), 'Requests'],
-                  [(s.tokenUsage.total_prompt_tokens + s.tokenUsage.total_completion_tokens).toLocaleString(), 'Tokens'],
+                  [`$${(s.tokenUsage.total_cost || 0).toFixed(2)}`, s.tokenUsage.unpriced_requests ? 'Cost (priced models)' : 'Cost'],
                   [s.tokenUsage.total_prompt_tokens.toLocaleString(), 'Input'],
                   [s.tokenUsage.total_completion_tokens.toLocaleString(), 'Output'],
                 ].map(([n, l]) => (

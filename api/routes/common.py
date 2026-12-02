@@ -5,7 +5,11 @@ import os
 
 from flask import request
 
+from modules.config import config
+from modules.llm import PROVIDERS, Engine, Ledger
+from modules.llm.registry import DEFAULT_MODELS
 from modules.logging_config import get_logger
+from modules.security import validate_api_key
 from modules.session_manager import session_manager
 
 logger = get_logger("api")
@@ -47,6 +51,29 @@ def provider_params(data) -> tuple:
             provider_name = "google"
 
     return api_key, provider_name, model_name
+
+
+_ENV_KEYS = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "google": "GOOGLE_API_KEY"}
+
+
+def engine_from(data) -> Engine:
+    """
+    The Engine for a request: session or body key, else the server's own key for that provider.
+    Ollama needs no key. Raises ValueError with a message for the user.
+    """
+    api_key, provider, model = provider_params(data)
+    if provider not in PROVIDERS:
+        raise ValueError(f"Unsupported provider '{provider}'. Supported: {', '.join(PROVIDERS)}")
+    if provider != "ollama":
+        api_key = api_key or os.environ.get(_ENV_KEYS[provider], "")
+        ok, error = validate_api_key(api_key)
+        if not ok:
+            raise ValueError(error)
+    if not model:
+        model = config.default_model if provider == config.default_provider and config.default_model else DEFAULT_MODELS[provider]
+    budget = config.max_run_cost_usd or None
+    return Engine(provider=provider, model=model, api_key=api_key if provider != "ollama" else "",
+                  ledger=Ledger(budget_usd=budget))
 
 
 def sse_stream(app, events):

@@ -1,6 +1,6 @@
 """Live model list filtering (no network)."""
 
-from modules.ai.model_registry import _pick_gemini
+from modules.llm.registry import _pick_gemini
 
 
 def test_gemini_list_keeps_chat_models_newest_first():

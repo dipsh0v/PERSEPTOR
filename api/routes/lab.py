@@ -5,13 +5,13 @@ from datetime import datetime
 
 from flask import Blueprint, jsonify, request
 
-from modules.config import config
-from modules.database import RuleRepository
+from modules.database import RuleRepository, TokenUsageRepository
+from modules.llm import LLMError
 from modules.middleware import rate_limit
-from modules.quality_analyzer import create_qa_system
-from modules.security import validate_api_key, validate_prompt
+from modules.quality_analyzer import SigmaQA
+from modules.security import validate_prompt
 
-from .common import logger, provider_params
+from .common import engine_from, logger
 
 bp = Blueprint("lab", __name__)
 
@@ -24,22 +24,27 @@ def generate_rule():
     try:
         data = request.get_json() or {}
         prompt = data.get("prompt")
-        api_key, provider_name, model_name = provider_params(data)
-        if not prompt or not api_key:
-            return jsonify({"error": "Missing required parameters (prompt + api_key)"}), 400
-
+        if not prompt:
+            return jsonify({"error": "Missing required parameter: prompt"}), 400
         ok, error = validate_prompt(prompt)
         if not ok:
             return jsonify({"error": error}), 400
-        ok, error = validate_api_key(api_key)
-        if not ok:
-            return jsonify({"error": error}), 400
+        try:
+            engine = engine_from(data)
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
 
-        logger.info(f"Generating rule with {provider_name}/{model_name or config.default_model}")
-        qa = create_qa_system(api_key=api_key, model_name=model_name or config.default_model, provider_name=provider_name)
-        result = qa._generate_response(prompt, "sigma")
-        if not result or "rule" not in result:
-            return jsonify({"error": "Failed to generate rule"}), 500
+        logger.info(f"Generating rule with {engine.provider}/{engine.model}")
+        qa = SigmaQA(engine)
+        try:
+            result = qa._generate_response(prompt, "sigma")
+        except (LLMError, ValueError) as e:
+            return jsonify({"error": f"Failed to generate rule: {e}"}), 502
+        finally:
+            try:
+                TokenUsageRepository.record_run(engine.provider, engine.ledger.summary(), "rule_lab")
+            except Exception as e:
+                logger.error(f"Could not store model usage: {e}")
 
         confidence = qa.confidence_calculator.calculate_confidence(result["rule"], result.get("test_cases", []))
 
@@ -62,6 +67,8 @@ def generate_rule():
             "references": result.get("references", []),
             "rule_content": result["rule"],
             "created_at": datetime.now().isoformat(),
+            "provider": engine.provider,
+            "model": engine.model,
         })
 
         return jsonify({
@@ -76,6 +83,7 @@ def generate_rule():
             "explanations": confidence.get("explanations", {}),
             "weights": confidence.get("weights", {}),
             "maturity": confidence.get("maturity", {}),
+            "usage": engine.ledger.summary(),
             "status": "success",
         })
     except Exception as e:

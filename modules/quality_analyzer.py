@@ -1,9 +1,11 @@
-import json
 import re
 from datetime import datetime
-from typing import Dict, List, Optional, Tuple
-from modules.ai.base_provider import AIProvider, Message
-from modules.ai.provider_factory import get_provider
+from typing import Dict, List, Tuple
+
+import yaml
+
+from modules.llm import Engine, run
+from modules.llm.schemas import RuleLabDraft
 from modules.logging_config import get_logger
 from modules.net import fetch
 
@@ -604,35 +606,11 @@ class RuleConfidenceCalculator:
         return result
 
 class SigmaQA:
-    def __init__(self, api_key: str = "", model_name: str = "gpt-4.1-2025-04-14",
-                 provider: Optional[AIProvider] = None, provider_name: str = "openai"):
-        """
-        Initialize the Q&A system with multi-provider support.
+    """Rule Lab: a Sigma rule drafted from a description, then scored locally."""
 
-        Args:
-            api_key: API key (legacy support)
-            model_name: Model to use for Q&A
-            provider: AIProvider instance (preferred)
-            provider_name: Provider name ("openai", "anthropic", "google")
-        """
-        self.api_key = api_key
-        self.model_name = model_name
-
-        # Multi-provider support
-        if provider is not None:
-            self.provider = provider
-        elif api_key:
-            # Auto-detect provider from key prefix
-            if api_key.startswith("sk-ant-"):
-                provider_name = "anthropic"
-            elif api_key.startswith("AIza"):
-                provider_name = "google"
-            self.provider = get_provider(provider_name, api_key, model_name)
-        else:
-            self.provider = None
-
+    def __init__(self, engine: Engine):
+        self.engine = engine
         self.confidence_calculator = RuleConfidenceCalculator()
-        logger.info(f"SigmaQA initialized with provider: {provider_name}, model: {model_name}")
 
     def _validate_reference(self, url: str) -> bool:
         """
@@ -667,134 +645,34 @@ class SigmaQA:
 
     def _generate_response(self, query: str, product: str = "sigma") -> Dict:
         """
-        Generate a response based on the query and product using multi-provider AI.
-
-        Args:
-            query: Natural language query
-            product: Target product (sigma, splunk, qradar)
+        A rule for the query, as {rule (dict), explanation, test_cases, mitre_techniques,
+        recommendations, references}. Raises LLMError when the model call fails and
+        ValueError when the rule it wrote is not valid YAML.
         """
-        if not self.provider:
-            logger.error("No AI provider configured")
-            return {}
+        instructions = (
+            f"You are a cybersecurity expert specializing in {product.upper()} rules and threat detection "
+            "engineering. You create production-quality detection rules following industry best practices "
+            "and SigmaHQ conventions."
+        )
+        prompt = f"""Create a detection rule for the following request.
 
-        messages = [
-            Message(role="system", content=(
-                f"You are a world-class cybersecurity expert specializing in {product.upper()} rules "
-                "and threat detection engineering. You create production-quality detection rules "
-                "following industry best practices and SigmaHQ conventions. "
-                "You always respond with valid, parseable JSON only."
-            )),
-            Message(role="user", content=f"""Create a comprehensive detection rule based on the following query.
-
-Query: {query}
+Request: {query}
 Product: {product.upper()}
 
-Return ONLY valid JSON with this exact structure:
-{{
-    "rule": {{
-        "title": "Descriptive rule title",
-        "description": "Detailed description of what this rule detects and why",
-        "author": "PERSEPTOR",
-        "date": "{datetime.now().strftime('%Y/%m/%d')}",
-        "status": "experimental",
-        "logsource": {{
-            "category": "process_creation",
-            "product": "windows"
-        }},
-        "detection": {{
-            "selection": {{}},
-            "condition": "selection"
-        }},
-        "falsepositives": [],
-        "level": "medium",
-        "tags": []
-    }},
-    "explanation": "Detailed explanation of the rule logic and detection approach",
-    "test_cases": [
-        {{
-            "name": "Test case name",
-            "description": "Detailed test case description",
-            "expected_result": "Expected detection result (true positive / false positive)"
-        }}
-    ],
-    "confidence_score": 0.85,
-    "mitre_techniques": [
-        {{
-            "id": "T1059.001",
-            "name": "Technique Name",
-            "description": "How this technique is used in the detected threat"
-        }}
-    ],
-    "recommendations": [
-        "Tuning recommendation",
-        "Implementation best practice",
-        "False positive mitigation"
-    ],
-    "references": [
-        {{
-            "title": "Reference title",
-            "url": "https://example.com",
-            "description": "Reference description"
-        }}
-    ]
-}}
+The rule needs: title, a description of what it detects and why, author PERSEPTOR,
+date {datetime.now().strftime('%Y/%m/%d')}, status experimental, logsource, detection with a condition,
+falsepositives, level and ATT&CK tags (attack.tXXXX). Add test cases (true and false positive),
+the ATT&CK techniques it covers, tuning recommendations and references you are sure exist."""
+        draft = run(self.engine, "rule_lab", RuleLabDraft, instructions, prompt, effort="medium")
+        rule = yaml.safe_load(_strip_fences(draft.rule_yaml))
+        if not isinstance(rule, dict):
+            raise ValueError("The model did not return a Sigma rule")
+        result = draft.model_dump(exclude={"rule_yaml"})
+        result["rule"] = rule
+        result["references"] = self._validate_references(result["references"])
+        logger.info(f"Rule generated with {self.engine.provider}/{self.engine.model}")
+        return result
 
-IMPORTANT: Return ONLY the JSON object. No markdown, no explanations outside JSON."""),
-        ]
 
-        try:
-            response = self.provider.generate(messages, temperature=0.1)
-            # Track token usage
-            try:
-                from modules.ai_engine import _track_usage
-                _track_usage(response, "generate_rule")
-            except Exception:
-                pass
-            content = response.content.strip()
-
-            # Extract JSON from response
-            from modules.ai_engine import extract_json_from_response
-            content = extract_json_from_response(content)
-
-            # Remove control characters
-            content = re.sub(r'[\x00-\x1f\x7f-\x9f]', '', content)
-
-            result = json.loads(content)
-
-            # Validate references
-            if "references" in result:
-                result["references"] = self._validate_references(result["references"])
-
-            logger.info(
-                "Rule generated successfully",
-                extra={"provider": self.provider.provider_name, "model": response.model},
-            )
-            return result
-        except Exception as e:
-            logger.error(f"Error generating response: {e}", exc_info=True)
-            return {}
-
-def create_qa_system(
-    api_key: str = "",
-    model_name: str = "gpt-4.1-2025-04-14",
-    provider: Optional[AIProvider] = None,
-    provider_name: str = "openai",
-) -> SigmaQA:
-    """
-    Create a new Q&A system instance with multi-provider support.
-
-    Args:
-        api_key: API key (legacy support)
-        model_name: Model to use
-        provider: AIProvider instance (preferred)
-        provider_name: Provider name ("openai", "anthropic", "google")
-
-    Returns:
-        SigmaQA: A new Q&A system instance
-    """
-    return SigmaQA(
-        api_key=api_key,
-        model_name=model_name,
-        provider=provider,
-        provider_name=provider_name,
-    )
+def _strip_fences(text: str) -> str:
+    return "\n".join(ln for ln in text.strip().splitlines() if not ln.strip().startswith("```"))

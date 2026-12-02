@@ -14,16 +14,6 @@ load_dotenv(os.path.join(_project_root, '.env'))
 
 
 @dataclass
-class AIProviderConfig:
-    """Configuration for a single AI provider."""
-    provider: str  # "openai", "anthropic", "google"
-    api_key: str = ""
-    default_model: str = ""
-    temperature: float = 0.1
-    max_tokens: int = 4096
-
-
-@dataclass
 class DatabaseConfig:
     """Database configuration."""
     path: str = ""
@@ -102,30 +92,11 @@ class AppConfig:
         self.host = os.environ.get("BACKEND_HOST", "127.0.0.1")
         self.port = int(os.environ.get("BACKEND_PORT", "5000"))
 
-        # AI Providers
+        # Models. DEFAULT_MODEL applies to the default provider; others use their registry default.
         self.default_provider = os.environ.get("DEFAULT_AI_PROVIDER", "openai")
-        self.default_model = os.environ.get("DEFAULT_MODEL", "gpt-4.1-2025-04-14")
-
-        self.ai_providers = {
-            "openai": AIProviderConfig(
-                provider="openai",
-                api_key=os.environ.get("OPENAI_API_KEY", ""),
-                default_model="gpt-4.1-2025-04-14",
-                temperature=float(os.environ.get("OPENAI_TEMPERATURE", "0.1")),
-            ),
-            "anthropic": AIProviderConfig(
-                provider="anthropic",
-                api_key=os.environ.get("ANTHROPIC_API_KEY", ""),
-                default_model="claude-opus-5-5",
-                temperature=float(os.environ.get("ANTHROPIC_TEMPERATURE", "0.1")),
-            ),
-            "google": AIProviderConfig(
-                provider="google",
-                api_key=os.environ.get("GOOGLE_API_KEY", ""),
-                default_model="gemini-2.5-flash",
-                temperature=float(os.environ.get("GOOGLE_TEMPERATURE", "0.1")),
-            ),
-        }
+        self.default_model = os.environ.get("DEFAULT_MODEL", "")
+        # Most a single analysis or Rule Lab request may spend on model calls; 0 means no limit.
+        self.max_run_cost_usd = float(os.environ.get("MAX_RUN_COST_USD", "5"))
 
         # Database
         self.database = DatabaseConfig(
