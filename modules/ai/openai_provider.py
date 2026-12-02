@@ -1,12 +1,12 @@
 """
-PERSEPTOR v2.0 - OpenAI Provider
+OpenAI provider.
 Model list is fetched live from the Models API (modules.ai.model_registry).
 """
 
 import re
 import time
 from typing import List, Optional
-from modules.ai.base_provider import AIProvider, AIResponse, Message, ModelInfo, TokenUsage
+from modules.ai.base_provider import AIProvider, AIResponse, Message, ModelInfo, ModelOutputError, TokenUsage
 from modules.ai.model_registry import find_model, is_openai_reasoning_model
 from modules.logging_config import get_logger
 
@@ -71,14 +71,15 @@ class OpenAIProvider(AIProvider):
         model: Optional[str] = None,
         temperature: float = 0.1,
         max_tokens: int = 16384,
+        effort: Optional[str] = None,
         **kwargs,
     ) -> AIResponse:
         model_id = self._resolve_model(model)
         start_time = time.perf_counter()
 
-        return self._generate_native(messages, model_id, temperature, max_tokens, start_time, **kwargs)
+        return self._generate_native(messages, model_id, temperature, max_tokens, start_time, effort=effort)
 
-    def _generate_native(self, messages, model_id, temperature, max_tokens, start_time, **kwargs):
+    def _generate_native(self, messages, model_id, temperature, max_tokens, start_time, effort=None):
         """Generate using OpenAI native SDK."""
         is_reasoning = is_openai_reasoning_model(model_id)
         is_o_series = bool(re.match(r"^o\d", model_id))
@@ -104,6 +105,8 @@ class OpenAIProvider(AIProvider):
         # max_tokens and don't accept the temperature parameter
         if is_reasoning:
             params["max_completion_tokens"] = max_tokens
+            if effort:
+                params["reasoning_effort"] = effort
         else:
             params["max_tokens"] = max_tokens
             params["temperature"] = temperature
@@ -113,11 +116,8 @@ class OpenAIProvider(AIProvider):
 
         choice = response.choices[0]
 
-        # O-series may return content in message.content or as empty with reasoning
         content = choice.message.content or ""
-        if not content and hasattr(choice.message, 'refusal') and choice.message.refusal:
-            content = choice.message.refusal
-            logger.warning(f"Model refusal: {content[:200]}")
+        refusal = getattr(choice.message, "refusal", None)
 
         # Log first 300 chars for debugging
         logger.debug(f"Raw response content (first 300): {content[:300]}")
@@ -129,7 +129,7 @@ class OpenAIProvider(AIProvider):
         )
 
         logger.info(
-            f"OpenAI generation complete",
+            "OpenAI generation complete",
             extra={
                 "model": model_id,
                 "tokens": usage.total_tokens,
@@ -138,7 +138,7 @@ class OpenAIProvider(AIProvider):
             },
         )
 
-        return AIResponse(
+        result = AIResponse(
             content=content,
             model=model_id,
             provider="openai",
@@ -147,6 +147,18 @@ class OpenAIProvider(AIProvider):
             finish_reason=choice.finish_reason or "",
             raw_response=response,
         )
+        if refusal:
+            raise ModelOutputError("refusal", f"{model_id} declined the request: {refusal[:200]}", "openai", model_id, result)
+        if choice.finish_reason == "length":
+            raise ModelOutputError(
+                "max_tokens",
+                f"{model_id} reached its {max_tokens}-token output limit"
+                + (" before writing an answer" if not content.strip() else " and the answer was cut off"),
+                "openai", model_id, result,
+            )
+        if not content.strip():
+            raise ModelOutputError("empty", f"{model_id} returned no text", "openai", model_id, result)
+        return result
 
 
     def generate_stream(self, messages, model=None, temperature=0.1, max_tokens=16384, **kwargs):

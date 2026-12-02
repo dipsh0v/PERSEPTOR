@@ -1,6 +1,8 @@
 """
-PERSEPTOR v2.0 - Sigma Rule Generator
-Multi-category detection with MITRE ATT&CK mapping and structured YAML output.
+Sigma rules built from a report's indicators, one per indicator type.
+
+Each type goes to the log source and field where Sysmon/Windows actually records it, with
+the modifier that matches how the value appears there.
 """
 
 import yaml
@@ -30,30 +32,14 @@ MITRE_TACTIC_MAP = {
 
 # IoC Category to Sigma Logsource Mapping
 LOGSOURCE_MAP = {
-    "process": {
-        "category": "process_creation",
-        "product": "windows",
-    },
-    "network": {
-        "category": "firewall",
-        "product": "windows",
-    },
-    "dns": {
-        "category": "dns_query",
-        "product": "windows",
-    },
-    "file": {
-        "category": "file_event",
-        "product": "windows",
-    },
-    "registry": {
-        "category": "registry_set",
-        "product": "windows",
-    },
-    "image_load": {
-        "category": "image_load",
-        "product": "windows",
-    },
+    "process": {"category": "process_creation", "product": "windows"},
+    "hash": {"category": "process_creation", "product": "windows"},
+    "network": {"category": "network_connection", "product": "windows"},
+    "proxy": {"category": "proxy"},
+    "dns": {"category": "dns_query", "product": "windows"},
+    "file": {"category": "file_event", "product": "windows"},
+    "registry": {"category": "registry_set", "product": "windows"},
+    "image_load": {"category": "image_load", "product": "windows"},
 }
 
 # IoC type to detection category mapping
@@ -64,21 +50,72 @@ IOC_CATEGORY_MAP = {
     "registry_keys": "registry",
     "ips": "network",
     "domains": "dns",
-    "urls": "network",
-    "file_hashes": "file",
+    "urls": "proxy",
+    "file_hashes": "hash",
 }
 
-# IoC type to Sigma detection field mapping
+# Field and modifier per indicator type.
+# - Sysmon writes all hashes into one field ("SHA256=...,MD5=..."), so hashes need |contains.
+# - Images are full paths: match the file name at the end of the path.
+# - Domains: |endswith also catches subdomains.
+# - Registry keys: |contains on the path below the hive, since hives are written several ways.
 IOC_FIELD_MAP = {
-    "malicious_commands": "CommandLine",
-    "process_names": "Image",
-    "filenames": "TargetFilename",
-    "registry_keys": "TargetObject",
-    "ips": "DestinationIp",
-    "domains": "QueryName",
-    "urls": "RequestUrl",
-    "file_hashes": "Hashes",
+    "malicious_commands": ("CommandLine", "contains"),
+    "process_names": ("Image", "endswith"),
+    "filenames": ("TargetFilename", "endswith"),
+    "registry_keys": ("TargetObject", "contains"),
+    "ips": ("DestinationIp", ""),
+    "domains": ("QueryName", "endswith"),
+    "urls": ("c-uri", "contains"),
+    "file_hashes": ("Hashes", "contains"),
 }
+
+# Binaries every Windows machine runs. A rule that fires on them alone is noise, so they are
+# left out of indicator rules (the behavior rules still use them with context).
+COMMON_BINARIES = {
+    "cmd.exe", "powershell.exe", "pwsh.exe", "rundll32.exe", "regsvr32.exe", "mshta.exe", "wscript.exe", "cscript.exe",
+    "svchost.exe", "explorer.exe", "conhost.exe", "services.exe", "lsass.exe", "winlogon.exe", "taskhostw.exe",
+    "schtasks.exe", "msiexec.exe", "wmic.exe", "net.exe", "net1.exe", "reg.exe", "sc.exe", "certutil.exe", "bitsadmin.exe",
+    "python.exe", "pythonw.exe", "java.exe", "javaw.exe", "node.exe", "curl.exe", "wget.exe", "tar.exe", "7z.exe", "7zr.exe",
+    "notepad.exe", "chrome.exe", "msedge.exe", "firefox.exe", "outlook.exe", "winword.exe", "excel.exe", "dllhost.exe",
+    "werfault.exe", "ping.exe", "whoami.exe", "ipconfig.exe", "systeminfo.exe", "tasklist.exe", "nslookup.exe",
+}
+
+_HIVES = (
+    "hkey_local_machine\\", "hklm\\", "hkey_current_user\\", "hkcu\\", "hkey_users\\", "hku\\",
+    "hkey_classes_root\\", "hkcr\\", "\\registry\\machine\\", "\\registry\\user\\",
+)
+
+
+def _clean_values(ioc_type: str, indicators: list) -> list:
+    """Normalize values for their field; drop ones that would only make noise."""
+    out = []
+    for raw in indicators:
+        v = str(raw).strip().strip('"').strip("'")
+        if not v:
+            continue
+        low = v.lower()
+        if ioc_type == "process_names":
+            name = low.replace("/", "\\").rsplit("\\", 1)[-1]
+            if name in COMMON_BINARIES:
+                continue
+            v = "\\" + v.replace("/", "\\").rsplit("\\", 1)[-1]
+        elif ioc_type == "filenames":
+            v = v.replace("/", "\\")
+            if "\\" not in v:
+                v = "\\" + v
+        elif ioc_type == "registry_keys":
+            for hive in _HIVES:
+                if low.startswith(hive):
+                    v = v[len(hive):]
+                    break
+        elif ioc_type == "domains":
+            v = low.strip(".")
+        elif ioc_type == "file_hashes":
+            v = low
+        if v and v not in out:
+            out.append(v)
+    return out
 
 
 def _sanitize_title(title: str) -> str:
@@ -127,31 +164,12 @@ def _detect_tactics(ioc_type: str, indicators: list) -> List[str]:
     return [MITRE_TACTIC_MAP.get(t, f"attack.{t}") for t in tactics]
 
 
-def _build_detection(field: str, indicators: list, use_contains: bool = True) -> dict:
+def _build_detection(field: str, modifier: str, indicators: list) -> dict:
     """Build Sigma detection block from indicators."""
     if not indicators:
         return {}
-
-    if len(indicators) == 1:
-        if use_contains:
-            return {
-                "selection": {f"{field}|contains": indicators[0]},
-                "condition": "selection",
-            }
-        return {
-            "selection": {field: indicators[0]},
-            "condition": "selection",
-        }
-
-    if use_contains:
-        return {
-            "selection": {f"{field}|contains": indicators},
-            "condition": "selection",
-        }
-    return {
-        "selection": {field: indicators},
-        "condition": "selection",
-    }
+    key = f"{field}|{modifier}" if modifier else field
+    return {"selection": {key: indicators[0] if len(indicators) == 1 else indicators}, "condition": "selection"}
 
 
 def _determine_level(ioc_type: str, count: int) -> str:
@@ -170,7 +188,9 @@ def _fields_for_category(category: str) -> list:
     """Get relevant output fields for a detection category."""
     fields_map = {
         "process": ["CommandLine", "ParentCommandLine", "ParentImage", "User", "IntegrityLevel"],
-        "network": ["DestinationIp", "DestinationPort", "SourceIp", "SourcePort"],
+        "network": ["Image", "DestinationIp", "DestinationPort", "DestinationHostname"],
+        "proxy": ["c-uri", "cs-host", "c-useragent"],
+        "hash": ["Image", "Hashes", "CommandLine", "ParentImage"],
         "dns": ["QueryName", "QueryType", "QueryResults"],
         "file": ["TargetFilename", "Image", "CreationUtcTime"],
         "registry": ["TargetObject", "Details", "Image"],
@@ -199,18 +219,17 @@ def generate_sigma_rules_for_analysis(
             continue
 
         # Limit indicators per rule to keep rules manageable
-        indicators = indicators[:50]
+        indicators = _clean_values(ioc_type, indicators)[:50]
+        if not indicators:
+            continue
 
         category = IOC_CATEGORY_MAP[ioc_type]
-        field = IOC_FIELD_MAP[ioc_type]
+        field, modifier = IOC_FIELD_MAP[ioc_type]
         logsource = LOGSOURCE_MAP.get(category, {"category": "process_creation", "product": "windows"})
         tactics = _detect_tactics(ioc_type, indicators)
         level = _determine_level(ioc_type, len(indicators))
 
-        # Determine if field should use contains modifier
-        use_contains = ioc_type in {"malicious_commands", "process_names", "filenames", "urls"}
-
-        detection = _build_detection(field, indicators, use_contains=use_contains)
+        detection = _build_detection(field, modifier, indicators)
         if not detection:
             continue
 
@@ -257,37 +276,6 @@ def generate_sigma_rules_for_analysis(
             extra={"category": category, "level": level, "ioc_count": len(indicators)},
         )
 
-    if not rules:
-        # Generate a placeholder rule if no IoCs found
-        placeholder = {
-            "title": gpt_title or "PERSEPTOR - No IoC Detected",
-            "id": str(uuid.uuid4()),
-            "status": "experimental",
-            "description": gpt_description or "No malicious indicators detected in AI analysis",
-            "references": [article_url] if article_url else [],
-            "author": "PERSEPTOR - Aytek AYTEMUR",
-            "date": current_date,
-            "tags": ["attack.execution"],
-            "logsource": {"category": "process_creation", "product": "windows"},
-            "detection": {
-                "selection": {"CommandLine|contains": "placeholder"},
-                "condition": "selection",
-            },
-            "fields": ["CommandLine", "ParentCommandLine"],
-            "falsepositives": ["N/A"],
-            "level": "low",
-        }
-        rule_yaml = yaml.dump(placeholder, default_flow_style=False, sort_keys=False, allow_unicode=True)
-        rules.append({
-            "title": placeholder["title"],
-            "rule_yaml": rule_yaml,
-            "category": "process",
-            "level": "low",
-            "tags": ["attack.execution"],
-            "ioc_type": "none",
-            "ioc_count": 0,
-        })
-
     logger.info(f"Total Sigma rules generated: {len(rules)}")
     return rules
 
@@ -299,6 +287,4 @@ def sigma_rules_to_yaml(rules: List[dict]) -> str:
         yaml_parts.append(r["rule_yaml"])
     return "\n---\n".join(yaml_parts)
 
-
-# ─── Legacy Compatibility ─────────────────────────────────────────────────────
 

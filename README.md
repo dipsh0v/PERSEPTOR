@@ -75,15 +75,15 @@ OCR=none      docker compose up -d --build   # skip images
 
 ### Local
 
-Requires Python 3.10+ and Node.js 20.19+.
+Requires [uv](https://docs.astral.sh/uv/) and Node.js 20.19+. uv installs Python 3.13 for the project and the exact, hash-checked dependency versions from `uv.lock`.
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements.txt    # or requirements-ocr.txt to add EasyOCR
-playwright install chromium        # for pages that need JavaScript
-python api/app.py                  # http://127.0.0.1:5000
+uv sync                            # add --extra ocr for EasyOCR
+uv run playwright install chromium # for pages that need JavaScript
+uv run python api/app.py           # http://127.0.0.1:5000
 ```
+
+Without uv: create a Python 3.13 virtual environment and run `pip install --require-hashes -r requirements.txt`.
 
 In a second terminal:
 
@@ -163,8 +163,9 @@ The UI uses these; they work the same from scripts. Pass a key as `api_key` in t
 ## Development
 
 ```bash
-pip install -r requirements-dev.txt
-python -m pytest                 # backend: matcher accuracy, pipeline, API
+uv run pytest                    # backend: matcher accuracy, pipeline, API, SSRF guard
+uv run ruff check .
+uv lock --upgrade && uv export --no-dev --no-emit-project -o requirements.txt   # update dependencies
 
 cd perseptor-ui
 npm test                         # Vitest

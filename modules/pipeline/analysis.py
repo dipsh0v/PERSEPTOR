@@ -214,6 +214,14 @@ class _Run:
     siem_queries: dict = field(default_factory=lambda: _siem_from_ai(None))
     hunting_queries: dict = field(default_factory=dict)
     atomic_tests: list = field(default_factory=list)
+    errors: Dict[str, str] = field(default_factory=dict)  # step → why it produced nothing
+
+    def fail(self, step: str, e: Exception) -> str:
+        """Record a failed step; returns a short reason for the progress message."""
+        reason = str(e) or type(e).__name__
+        self.errors[step] = reason
+        logger.error(f"{step} failed: {reason}")
+        return reason[:160]
 
     @property
     def all_sigma(self) -> str:
@@ -239,22 +247,20 @@ def _read_with_ai(source: Source, engine: Engine, run: _Run) -> Generator[Event,
             run.threat_summary = f_summary.result(timeout=AI_TIMEOUT)
             yield event("threat_summary_done", 40, "Threat summary complete", {"threat_summary": run.threat_summary})
         except Exception as e:
-            logger.error(f"Threat summary error: {e}")
-            yield event("threat_summary_done", 40, f"Threat summary failed: {str(e)[:100]}")
+            yield event("threat_summary_done", 40, f"Threat summary failed: {run.fail('summary', e)}")
 
         try:
             run.analysis_data = f_iocs.result(timeout=AI_TIMEOUT)
             count = sum(len(v) for v in run.analysis_data.get("indicators_of_compromise", {}).values() if isinstance(v, list))
             yield event("ioc_done", 50, f"Extracted {count} IoCs", {"analysis_data": _public_analysis(run.analysis_data)})
         except Exception as e:
-            logger.error(f"IoC extraction error: {e}")
             run.analysis_data = {}
-            yield event("ioc_done", 50, f"IoC extraction failed: {str(e)[:100]}")
+            yield event("ioc_done", 50, f"IoC extraction failed: {run.fail('iocs', e)}")
 
         try:
             run.ai_sigma = _parse_ai_sigma(f_sigma.result(timeout=AI_TIMEOUT))
         except Exception as e:
-            logger.error(f"AI Sigma error: {e}")
+            yield event("ai_sigma_done", 52, f"Sigma drafting failed: {run.fail('sigma', e)}")
 
 
 def _map_and_write(source: Source, run: _Run) -> Generator[Event, None, None]:
@@ -278,14 +284,12 @@ def _map_and_write(source: Source, run: _Run) -> Generator[Event, None, None]:
                 {"mitre_mapping": {"techniques": run.mitre_techniques, "tactic_summary": run.tactic_summary, "tags": run.mitre_tags}},
             )
         except Exception as e:
-            logger.error(f"MITRE error: {e}")
-            yield event("mitre_done", 68, "MITRE mapping failed")
+            yield event("mitre_done", 68, f"MITRE mapping failed: {run.fail('mitre', e)}")
         try:
             run.ioc_sigma_rules, run.ioc_sigma_yaml = f_sigma.result(timeout=LOCAL_TIMEOUT)
-            yield event("sigma_done", 75, f"Generated {len(run.ioc_sigma_rules)} Sigma rules")
+            yield event("sigma_done", 75, f"Generated {len(run.ioc_sigma_rules)} indicator rules")
         except Exception as e:
-            logger.error(f"IoC Sigma error: {e}")
-            yield event("sigma_done", 75, "Sigma generation failed")
+            yield event("sigma_done", 75, f"IoC rule generation failed: {run.fail('ioc_rules', e)}")
 
 
 def report_techniques(analysis_data: dict, mitre_techniques: list) -> List[dict]:
@@ -321,8 +325,7 @@ def _compare(corpus_dir: str, run: _Run) -> Generator[Event, None, None]:
             {"sigma_match": run.sigma_match, "sigma_matches": run.sigma_matches},
         )
     except Exception as e:
-        logger.error(f"SigmaHQ matching error: {e}")
-        yield event("sigma_match_done", 80, "SigmaHQ comparison failed")
+        yield event("sigma_match_done", 80, f"SigmaHQ comparison failed: {run.fail('sigma_match', e)}")
 
 
 def _queries(engine: Engine, run: _Run) -> Generator[Event, None, None]:
@@ -335,22 +338,20 @@ def _queries(engine: Engine, run: _Run) -> Generator[Event, None, None]:
         f_hunt = pool.submit(
             generate_threat_hunting_queries, threat_summary=run.threat_summary, ttps_summary=ttps, iocs_summary=iocs, **engine.kwargs
         )
-        try:
-            run.siem_queries = _siem_from_ai(f_siem.result(timeout=AI_TIMEOUT) if f_siem else None)
-            yield event("siem_done", 88, "SIEM detection queries ready")
-        except Exception as e:
-            logger.error(f"SIEM AI error: {e}")
-            yield event("siem_done", 88, "SIEM query generation failed")
+        if f_siem is None:
+            yield event("siem_done", 88, "No Sigma drafts to translate")
+        else:
+            try:
+                run.siem_queries = _siem_from_ai(f_siem.result(timeout=AI_TIMEOUT))
+                yield event("siem_done", 88, "SIEM detection queries ready")
+            except Exception as e:
+                yield event("siem_done", 88, f"SIEM translation failed: {run.fail('siem', e)}")
         try:
             run.hunting_queries = f_hunt.result(timeout=AI_TIMEOUT) or {}
-            if run.hunting_queries:
-                yield event("hunting_done", 91, "Threat hunting queries ready", {"hunting_queries": run.hunting_queries})
-            else:
-                yield event("hunting_done", 91, "Hunting query generation returned empty")
+            yield event("hunting_done", 91, "Threat hunting queries ready", {"hunting_queries": run.hunting_queries})
         except Exception as e:
-            logger.error(f"Hunting query error: {e}")
             run.hunting_queries = {}
-            yield event("hunting_done", 91, "Hunting query generation failed")
+            yield event("hunting_done", 91, f"Hunting queries failed: {run.fail('hunting', e)}")
 
 
 def _tests(engine: Engine, run: _Run) -> Generator[Event, None, None]:
@@ -362,8 +363,7 @@ def _tests(engine: Engine, run: _Run) -> Generator[Event, None, None]:
         run.atomic_tests = generate_atomic_tests_from_sigma(sigma_rules=drafts, threat_context=run.threat_summary, **engine.kwargs)
         yield event("atomic_tests_done", 97, f"Generated {len(run.atomic_tests)} atomic test scenarios", {"atomic_tests": run.atomic_tests})
     except Exception as e:
-        logger.error(f"Atomic test generation error: {e}")
-        yield event("atomic_tests_done", 97, "Atomic test generation failed", {"atomic_tests": []})
+        yield event("atomic_tests_done", 97, f"Atomic tests failed: {run.fail('atomic_tests', e)}", {"atomic_tests": []})
 
 
 def _result(run: _Run) -> dict:
@@ -378,6 +378,7 @@ def _result(run: _Run) -> dict:
         "hunting_queries": run.hunting_queries,
         "atomic_tests": run.atomic_tests,
         "sigma_matches": run.sigma_matches,
+        "errors": run.errors,
     })
 
 
@@ -413,7 +414,8 @@ def analyze(source: Source, engine: Engine, corpus_dir: str) -> Generator[Event,
     report_id = _save(source, engine, result)
     if report_id:
         result["id"] = report_id
-    yield event("complete", 100, "Analysis complete!", result)
+    done = "Analysis complete" if not run.errors else f"Analysis complete with {len(run.errors)} failed step(s): {', '.join(run.errors)}"
+    yield event("complete", 100, done, result)
 
 
 def execute(acquire: Generator[Event, None, Source], engine: Engine, corpus_dir: str) -> Generator[Event, None, None]:

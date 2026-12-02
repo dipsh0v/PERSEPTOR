@@ -7,7 +7,6 @@ Supports: images (static + dynamic), SVG, PDF text extraction.
 import os
 import shutil
 import asyncio
-import requests
 from io import BytesIO
 from PIL import Image
 from bs4 import BeautifulSoup
@@ -15,6 +14,7 @@ from urllib.parse import urljoin
 from pypdf import PdfReader
 from typing import List
 from modules.logging_config import get_logger
+from modules.net import fetch, host_is_public
 
 logger = get_logger("content_fetcher")
 
@@ -74,6 +74,27 @@ def _ocr_image(image: Image.Image) -> str:
         return ""
 
 
+async def _guard_requests(context) -> None:
+    """Abort browser requests to hosts that resolve to non-public addresses."""
+    from urllib.parse import urlparse
+
+    allowed: dict = {}
+
+    async def handle(route):
+        host = urlparse(route.request.url).hostname or ""
+        if route.request.url.startswith(("data:", "blob:")):
+            return await route.continue_()
+        if host not in allowed:
+            allowed[host] = await asyncio.to_thread(host_is_public, host)
+        if allowed[host]:
+            await route.continue_()
+        else:
+            logger.warning(f"Browser request blocked: {route.request.url[:120]}")
+            await route.abort()
+
+    await context.route("**/*", handle)
+
+
 # ─── Playwright-based Dynamic Content Fetching ───────────────────────────────
 
 async def _fetch_dynamic_images_async(url: str, wait_time: int = 5) -> List[str]:
@@ -91,6 +112,7 @@ async def _fetch_dynamic_images_async(url: str, wait_time: int = 5) -> List[str]
                 user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
                 viewport={"width": 1920, "height": 1080},
             )
+            await _guard_requests(context)
             page = await context.new_page()
 
             try:
@@ -202,6 +224,7 @@ async def _fetch_page_content_async(url: str, wait_time: int = 5) -> dict:
                 Object.defineProperty(navigator, 'webdriver', {get: () => undefined});
             """)
 
+            await _guard_requests(context)
             page = await context.new_page()
 
             try:
@@ -302,12 +325,12 @@ def extract_text_from_images(image_urls: List[str], max_images: int = 30) -> str
 
     for image_url in image_urls[:max_images]:
         try:
-            resp = requests.get(image_url, timeout=15)
-            if resp.status_code != 200:
-                logger.debug(f"Could not fetch image: {image_url} (status {resp.status_code})")
+            resp = fetch(image_url, timeout=15, max_bytes=10 * 1024 * 1024)
+            if resp.status != 200:
+                logger.debug(f"Could not fetch image: {image_url} (status {resp.status})")
                 continue
 
-            ctype = resp.headers.get("Content-Type", "").lower()
+            ctype = resp.content_type
 
             # Handle SVG
             if "svg" in ctype:

@@ -7,7 +7,7 @@ import { Link, useParams } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../store';
 import { fetchReports } from '../store/slices/reportsSlice';
 import { apiClient } from '../services/api';
-import { buildBrief, CommunityRule, formatDate, leadSplit, Report, shortId, SigmaMatchResult, sourceLabel, Step } from '../lib/brief';
+import { buildBrief, CommunityRule, formatDate, leadSplit, Report, shortId, SigmaMatchResult, sourceLabel, Step, failuresOf } from '../lib/brief';
 import { CopyButton, Detections } from './Detections';
 import { Ticker } from '../ui/components';
 import './brief.css';
@@ -169,6 +169,8 @@ const BriefView: React.FC<{ report: Report }> = ({ report }) => {
   const sigmaCount = rules.length;
   const coveredPct = steps.length ? Math.round((brief.covered / steps.length) * 100) : 0;
 
+  const failures = failuresOf(report);
+  const failed = (step: string) => failures.find((f) => f.step === step);
   const stepRules = (s: Step) => s.rules.slice(0, 3);
   const allRulesText = rules.map((r) => r.body).join('\n---\n');
 
@@ -273,6 +275,23 @@ const BriefView: React.FC<{ report: Report }> = ({ report }) => {
           ))}
         </div>
       </header>
+
+      {failures.length > 0 && (
+        <div className="b-wrap">
+          <div className="notice error" role="status">
+            <p style={{ marginBottom: 6 }}>
+              {failures.length === 1 ? 'One step' : `${failures.length} steps`} of this analysis produced nothing. The rest of the brief is complete.
+            </p>
+            <ul style={{ margin: 0, paddingLeft: 18 }}>
+              {failures.map((f) => (
+                <li key={f.step}>
+                  <strong>{f.label}</strong>: <span className="dim">{f.reason}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
 
       {/* replay */}
       {steps.length > 0 && (
@@ -499,7 +518,7 @@ const BriefView: React.FC<{ report: Report }> = ({ report }) => {
                 )}
               </div>
             ) : (
-              <p className="dim body">No hunting queries were generated for this report.</p>
+              <p className="dim body">{failed('hunting') ? `Hunting queries failed: ${failed('hunting')!.reason}` : 'No hunting queries were generated for this report.'}</p>
             )}
           </div>
         </div>

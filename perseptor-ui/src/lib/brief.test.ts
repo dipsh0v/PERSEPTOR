@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { buildBrief, leadSplit, splitSigma, summarySections, titleOf, Report } from './brief';
+import { buildBrief, failuresOf, leadSplit, splitSigma, summarySections, titleOf, Report } from './brief';
 
 const sigma = `title: Mshta Launched From Explorer
 logsource:
@@ -79,4 +79,11 @@ test('splits the lead sentence from the rest', () => {
 
 test('titles a brief by its tools when there is no actor', () => {
   expect(titleOf(report)).toBe('FakeLoader');
+});
+
+test('lists failed steps in pipeline order with their reason', () => {
+  const failed = failuresOf({ ...report, errors: { atomic_tests: 'cut off', siem: 'invalid JSON' } });
+  expect(failed.map((f) => f.label)).toEqual(['SIEM translation', 'Lab tests']);
+  expect(failed[1].reason).toBe('cut off');
+  expect(failuresOf(report)).toEqual([]);
 });

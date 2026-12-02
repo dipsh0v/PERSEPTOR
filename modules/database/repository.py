@@ -43,22 +43,26 @@ class ReportRepository:
         try:
             conn.execute(
                 """INSERT INTO analysis_reports
-                   (id, url, timestamp, threat_summary, analysis_data, yara_rules,
+                   (id, url, timestamp, threat_summary, analysis_data,
                     generated_sigma_rules, siem_queries, sigma_matches,
-                    atomic_tests, mitre_mapping, provider, model)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    atomic_tests, mitre_mapping, sigma_match, hunting_queries, ioc_sigma_rules, errors,
+                    provider, model)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     report_id,
                     report_data.get("url", ""),
                     report_data.get("timestamp", datetime.now().isoformat()),
                     report_data.get("threat_summary", ""),
                     _serialize(report_data.get("analysis_data")),
-                    _serialize(report_data.get("yara_rules")),
                     report_data.get("generated_sigma_rules", ""),
                     _serialize(report_data.get("siem_queries")),
                     _serialize(report_data.get("sigma_matches")),
                     _serialize(report_data.get("atomic_tests")),
                     _serialize(report_data.get("mitre_mapping")),
+                    _serialize(report_data.get("sigma_match")),
+                    _serialize(report_data.get("hunting_queries")),
+                    _serialize(report_data.get("ioc_sigma_rules") or []),
+                    _serialize(report_data.get("errors")),
                     report_data.get("provider", "openai"),
                     report_data.get("model"),
                 ),
@@ -130,22 +134,20 @@ class ReportRepository:
             "timestamp": row["timestamp"],
             "threat_summary": row["threat_summary"],
             "analysis_data": _deserialize(row["analysis_data"]),
-            "yara_rules": _deserialize(row["yara_rules"]),
             "generated_sigma_rules": row["generated_sigma_rules"],
             "siem_queries": _deserialize(row["siem_queries"]),
             "sigma_matches": _deserialize(row["sigma_matches"]),
             "provider": row["provider"],
             "model": row["model"],
         }
-        # Added in schema v2 — handle older rows that may not have these columns
-        try:
-            result["atomic_tests"] = _deserialize(row["atomic_tests"])
-        except (IndexError, KeyError):
-            result["atomic_tests"] = []
-        try:
-            result["mitre_mapping"] = _deserialize(row["mitre_mapping"])
-        except (IndexError, KeyError):
-            result["mitre_mapping"] = {}
+        # Columns added later are empty on reports saved before them.
+        # A missing sigma_match stays None: the UI recomputes it for older reports.
+        keys = row.keys()
+        defaults = {"atomic_tests": [], "mitre_mapping": {}, "sigma_match": None, "hunting_queries": {}, "ioc_sigma_rules": [], "errors": {}}
+        for column, empty in defaults.items():
+            raw = row[column] if column in keys else None
+            value = _deserialize(raw) if raw else empty
+            result[column] = empty if value == {} else value
         return result
 
 

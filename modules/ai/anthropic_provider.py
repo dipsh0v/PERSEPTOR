@@ -1,11 +1,11 @@
 """
-PERSEPTOR v2.0 - Anthropic Claude Provider
+Anthropic Claude provider.
 Model list is fetched live from the Models API (modules.ai.model_registry).
 """
 
 import time
 from typing import List, Optional
-from modules.ai.base_provider import AIProvider, AIResponse, Message, ModelInfo, TokenUsage
+from modules.ai.base_provider import AIProvider, AIResponse, Message, ModelInfo, ModelOutputError, TokenUsage
 from modules.ai.model_registry import anthropic_supports_temperature, find_model
 from modules.logging_config import get_logger
 
@@ -48,11 +48,43 @@ class AnthropicProvider(AIProvider):
             raise ImportError(
                 "anthropic package is required. Install with: pip install anthropic>=0.30.0"
             )
+        self._effort_cache: dict = {}
         logger.info(f"Anthropic provider initialized with model: {default_model}")
 
     @property
     def provider_name(self) -> str:
         return "anthropic"
+
+    def _efforts(self, model_id: str) -> set:
+        """Effort levels this model accepts, from the Models API (cached; empty if unknown)."""
+        if model_id not in self._effort_cache:
+            levels = set()
+            try:
+                caps = self._client.models.retrieve(model_id).capabilities
+                effort = getattr(caps, "effort", None)
+                if effort and effort.supported:
+                    levels = {lvl for lvl in ("low", "medium", "high") if getattr(getattr(effort, lvl, None), "supported", False)}
+            except Exception as e:
+                logger.debug(f"Could not read capabilities for {model_id}: {e}")
+            self._effort_cache[model_id] = levels
+        return self._effort_cache[model_id]
+
+    def _params(self, messages: List[Message], model_id: str, temperature: float, max_tokens: int, effort: Optional[str]) -> dict:
+        # Anthropic takes the system prompt separately from the turns
+        system_prompt = "\n".join(m.content for m in messages if m.role == "system").strip()
+        turns = [{"role": m.role, "content": m.content} for m in messages if m.role != "system"]
+        if not turns:
+            turns, system_prompt = [{"role": "user", "content": system_prompt}], ""
+
+        params = {"model": model_id, "max_tokens": max_tokens, "messages": turns}
+        if system_prompt:
+            params["system"] = system_prompt
+        if effort and effort in self._efforts(model_id):
+            params["output_config"] = {"effort": effort}
+        # Older models still take temperature; SDK 2.x no longer has the argument, so send it raw.
+        if anthropic_supports_temperature(model_id):
+            params["extra_body"] = {"temperature": temperature}
+        return params
 
     def generate(
         self,
@@ -60,71 +92,28 @@ class AnthropicProvider(AIProvider):
         model: Optional[str] = None,
         temperature: float = 0.1,
         max_tokens: int = 16384,
+        effort: Optional[str] = None,
         **kwargs,
     ) -> AIResponse:
         model_id = self._resolve_model(model)
         start_time = time.perf_counter()
 
-        # Anthropic separates system prompt from messages
-        system_prompt = ""
-        user_messages = []
-        for m in messages:
-            if m.role == "system":
-                system_prompt += m.content + "\n"
-            else:
-                user_messages.append({"role": m.role, "content": m.content})
-
-        # Ensure at least one user message
-        if not user_messages:
-            user_messages = [{"role": "user", "content": system_prompt.strip()}]
-            system_prompt = ""
-
-        params = {
-            "model": model_id,
-            "max_tokens": max_tokens,
-            "messages": user_messages,
-        }
-        # Newer Claude models reject sampling parameters
-        if anthropic_supports_temperature(model_id):
-            params["temperature"] = temperature
-        if system_prompt.strip():
-            params["system"] = system_prompt.strip()
-
-        response = self._client.messages.create(**params)
+        response = self._client.messages.create(**self._params(messages, model_id, temperature, max_tokens, effort))
         latency = (time.perf_counter() - start_time) * 1000
 
-        if response.stop_reason == "refusal":
-            details = getattr(response, "stop_details", None)
-            logger.warning(f"Claude declined the request (category: {getattr(details, 'category', None)})")
-
-        content = ""
-        for block in response.content:
-            if hasattr(block, "text"):
-                content += block.text
-            elif hasattr(block, "thinking"):
-                # Extended thinking blocks - log but don't include in output
-                logger.debug(f"Thinking block ({len(block.thinking)} chars): {block.thinking[:200]}")
-            elif block.type == "thinking":
-                # Alternative thinking block format
-                thinking_text = getattr(block, "thinking", "") or getattr(block, "text", "")
-                if thinking_text:
-                    logger.debug(f"Thinking block ({len(thinking_text)} chars): {thinking_text[:200]}")
+        # Thinking blocks are the model's working; only text blocks are the answer.
+        content = "".join(block.text for block in response.content if getattr(block, "type", "") == "text")
 
         usage = TokenUsage(
             prompt_tokens=response.usage.input_tokens if response.usage else 0,
             completion_tokens=response.usage.output_tokens if response.usage else 0,
-            total_tokens=(
-                (response.usage.input_tokens + response.usage.output_tokens)
-                if response.usage else 0
-            ),
+            total_tokens=(response.usage.input_tokens + response.usage.output_tokens) if response.usage else 0,
         )
-
         logger.info(
-            f"Anthropic generation complete",
-            extra={"model": model_id, "tokens": usage.total_tokens, "duration_ms": latency},
+            "Anthropic generation complete",
+            extra={"model": model_id, "tokens": usage.total_tokens, "duration_ms": latency, "stop_reason": response.stop_reason},
         )
-
-        return AIResponse(
+        result = AIResponse(
             content=content,
             model=model_id,
             provider="anthropic",
@@ -134,34 +123,24 @@ class AnthropicProvider(AIProvider):
             raw_response=response,
         )
 
-    def generate_stream(self, messages, model=None, temperature=0.1, max_tokens=16384, **kwargs):
+        if response.stop_reason == "refusal":
+            category = getattr(getattr(response, "stop_details", None), "category", None)
+            raise ModelOutputError("refusal", f"Claude declined the request ({category or 'no category given'})", "anthropic", model_id, result)
+        if response.stop_reason == "max_tokens":
+            raise ModelOutputError(
+                "max_tokens",
+                f"{model_id} reached its {max_tokens}-token output limit"
+                + (" before writing an answer" if not content.strip() else " and the answer was cut off"),
+                "anthropic", model_id, result,
+            )
+        if not content.strip():
+            raise ModelOutputError("empty", f"{model_id} returned no text", "anthropic", model_id, result)
+        return result
+
+    def generate_stream(self, messages, model=None, temperature=0.1, max_tokens=16384, effort=None, **kwargs):
         """Stream response chunks using Anthropic streaming API."""
         model_id = self._resolve_model(model)
-
-        system_prompt = ""
-        user_messages = []
-        for m in messages:
-            if m.role == "system":
-                system_prompt += m.content + "\n"
-            else:
-                user_messages.append({"role": m.role, "content": m.content})
-
-        if not user_messages:
-            user_messages = [{"role": "user", "content": system_prompt.strip()}]
-            system_prompt = ""
-
-        params = {
-            "model": model_id,
-            "max_tokens": max_tokens,
-            "messages": user_messages,
-        }
-        # Newer Claude models reject sampling parameters
-        if anthropic_supports_temperature(model_id):
-            params["temperature"] = temperature
-        if system_prompt.strip():
-            params["system"] = system_prompt.strip()
-
-        with self._client.messages.stream(**params) as stream:
+        with self._client.messages.stream(**self._params(messages, model_id, temperature, max_tokens, effort)) as stream:
             for text in stream.text_stream:
                 yield text
 

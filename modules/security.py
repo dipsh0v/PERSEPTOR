@@ -1,14 +1,12 @@
 """
-PERSEPTOR v2.0 - Security Hardening Module
+Input validation and response hardening.
 Input validation, output sanitization, SSRF prevention, rate limiting helpers.
 """
 
 import re
-import ipaddress
-import socket
-from urllib.parse import urlparse
 from typing import Tuple
 from modules.logging_config import get_logger
+from modules.net import BlockedURL, check_url
 
 logger = get_logger("security")
 
@@ -23,18 +21,6 @@ MAX_API_KEY_LENGTH = 256
 # Allowed URL schemes
 ALLOWED_SCHEMES = {"http", "https"}
 
-# Blocked IP ranges (private, loopback, link-local)
-BLOCKED_NETWORKS = [
-    ipaddress.ip_network("10.0.0.0/8"),
-    ipaddress.ip_network("172.16.0.0/12"),
-    ipaddress.ip_network("192.168.0.0/16"),
-    ipaddress.ip_network("127.0.0.0/8"),
-    ipaddress.ip_network("169.254.0.0/16"),
-    ipaddress.ip_network("0.0.0.0/8"),
-    ipaddress.ip_network("::1/128"),
-    ipaddress.ip_network("fc00::/7"),
-    ipaddress.ip_network("fe80::/10"),
-]
 
 # Dangerous characters/patterns in user input
 DANGEROUS_PATTERNS = [
@@ -60,47 +46,11 @@ def validate_url(url: str) -> Tuple[bool, str]:
         return False, f"URL exceeds maximum length of {MAX_URL_LENGTH} characters"
 
     try:
-        parsed = urlparse(url)
+        check_url(url)
+    except BlockedURL as e:
+        return False, str(e)
     except Exception:
         return False, "Invalid URL format"
-
-    if not parsed.scheme:
-        return False, "URL must include a scheme (http:// or https://)"
-
-    if parsed.scheme.lower() not in ALLOWED_SCHEMES:
-        return False, f"URL scheme '{parsed.scheme}' is not allowed. Use http or https"
-
-    if not parsed.hostname:
-        return False, "URL must include a hostname"
-
-    hostname = parsed.hostname
-
-    # Check for IP address in URL (potential SSRF)
-    try:
-        ip = ipaddress.ip_address(hostname)
-        for network in BLOCKED_NETWORKS:
-            if ip in network:
-                logger.warning(f"SSRF attempt blocked: {url} resolves to private IP {ip}")
-                return False, "URL points to a restricted network address"
-    except ValueError:
-        # Not an IP, it's a hostname - resolve it
-        try:
-            resolved_ips = socket.getaddrinfo(hostname, None, socket.AF_UNSPEC, socket.SOCK_STREAM)
-            for family, _, _, _, sockaddr in resolved_ips:
-                ip_str = sockaddr[0]
-                try:
-                    ip = ipaddress.ip_address(ip_str)
-                    for network in BLOCKED_NETWORKS:
-                        if ip in network:
-                            logger.warning(
-                                f"SSRF attempt blocked: {hostname} resolves to private IP {ip}"
-                            )
-                            return False, "URL hostname resolves to a restricted network address"
-                except ValueError:
-                    continue
-        except socket.gaierror:
-            return False, f"Cannot resolve hostname: {hostname}"
-
     return True, ""
 
 

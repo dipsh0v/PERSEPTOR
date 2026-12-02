@@ -1,6 +1,8 @@
 """
-PERSEPTOR v2.0 - AI Engine
-Multi-provider threat analysis with CoT prompting, output validation, and caching.
+Model calls for each analysis step.
+
+Every function either returns a usable result or raises: a cut-off, refused, empty or
+unparseable answer is a ModelOutputError with the reason, never a silent default.
 """
 
 import json
@@ -8,7 +10,7 @@ import logging
 import os
 import re
 from typing import Optional
-from modules.ai.base_provider import AIProvider, Message
+from modules.ai.base_provider import AIProvider, AIResponse, Message, ModelOutputError
 from modules.ai.provider_factory import get_provider
 from modules.ai.retry_handler import with_retry
 from modules.prompts.templates import PromptTemplates
@@ -20,7 +22,7 @@ from modules.logging_config import get_logger
 logger = get_logger("ai_engine")
 
 # Prompt version — increment when prompts change to invalidate cached results
-PROMPT_VERSION = "v2.1"
+PROMPT_VERSION = "v2.2"
 
 
 ################################################################################
@@ -44,6 +46,52 @@ def _track_usage(response, endpoint: str = "unknown"):
             })
     except Exception as e:
         logger.debug(f"Token usage tracking failed (non-critical): {e}")
+
+
+################################################################################
+# Calling the model
+################################################################################
+
+# How hard the model thinks per step. Reading and formatting need little; writing rules more.
+EFFORT = {
+    "summarize": "low",
+    "ioc_extract": "medium",
+    "sigma": "medium",
+    "siem": "low",
+    "hunting": "low",
+    "atomic": "low",
+}
+
+
+def _cache_key(op: str, provider_name: str, model_name, *inputs: str) -> str:
+    """The whole input goes into the key: two reports that share a page header must not share results."""
+    return ResponseCache._make_key(op, PROMPT_VERSION, provider_name, model_name or "", *inputs)
+
+
+def _call(ai: AIProvider, messages, endpoint: str, effort: str, temperature: float = 0.1) -> AIResponse:
+    try:
+        response = ai.generate(messages, temperature=temperature, effort=effort)
+    except ModelOutputError as e:
+        _track_usage(e.response, endpoint)  # a cut-off answer still cost tokens
+        raise
+    _track_usage(response, endpoint)
+    return response
+
+
+def _parse_json(response: AIResponse, expect: type, what: str):
+    """JSON of the expected shape from the answer, or a ModelOutputError saying it was not."""
+    ok, parsed = OutputValidator.validate_json(extract_json_from_response(response.content))
+    if not ok or not isinstance(parsed, expect):
+        ok, parsed = OutputValidator.validate_json(response.content)
+    if ok and isinstance(parsed, expect):
+        return parsed
+    if ok and expect is list and isinstance(parsed, dict):
+        return [parsed]
+    raise ModelOutputError(
+        "invalid_json",
+        f"{response.model} did not return valid {what} (first 120 chars: {response.content[:120]!r})",
+        response.provider, response.model, response,
+    )
 
 
 ################################################################################
@@ -137,41 +185,26 @@ def summarize_threat_report(
     text: str,
     api_key: str = "",
     model_name: str = None,
-    reasoning_effort: str = "high",
     provider: Optional[AIProvider] = None,
     provider_name: str = "openai",
 ) -> str:
-    """Summarize threat report using Chain-of-Thought prompting."""
-    try:
-        cache = get_cache()
-        cache_key = ResponseCache._make_key("summarize", PROMPT_VERSION, text[:500], provider_name, model_name)
-        cached = cache.get(cache_key)
-        if cached:
-            logger.info("Returning cached threat summary")
-            return cached
+    """Structured intelligence briefing of the report."""
+    cache = get_cache()
+    cache_key = _cache_key("summarize", provider_name, model_name, text)
+    cached = cache.get(cache_key)
+    if cached:
+        logger.info("Returning cached threat summary")
+        return cached
 
-        ai = _resolve_provider(provider, api_key, provider_name, model_name)
-
-        messages = [
-            Message(role="system", content=PromptTemplates.THREAT_ANALYST_SYSTEM),
-            Message(role="user", content=PromptTemplates.THREAT_SUMMARY_COT.format(text=text)),
-        ]
-
-        logger.info(f"Generating threat summary using {ai.provider_name}")
-        response = ai.generate(messages, temperature=0.1)
-        _track_usage(response, "summarize_threat_report")
-        result = response.content.strip()
-
-        cache.set(cache_key, result)
-        logger.info(
-            f"Threat summary generated",
-            extra={"provider": ai.provider_name, "model": response.model, "tokens": response.usage.total_tokens},
-        )
-        return result
-
-    except Exception as e:
-        logger.error(f"Error summarizing threat report: {e}", exc_info=True)
-        return "Could not generate threat summary."
+    ai = _resolve_provider(provider, api_key, provider_name, model_name)
+    messages = [
+        Message(role="system", content=PromptTemplates.THREAT_ANALYST_SYSTEM),
+        Message(role="user", content=PromptTemplates.THREAT_SUMMARY_COT.format(text=text)),
+    ]
+    logger.info(f"Generating threat summary using {ai.provider_name}")
+    result = _call(ai, messages, "summarize_threat_report", EFFORT["summarize"]).content.strip()
+    cache.set(cache_key, result)
+    return result
 
 
 ################################################################################
@@ -183,325 +216,289 @@ def extract_iocs_ttps_gpt(
     text: str,
     api_key: str = "",
     model_name: str = None,
-    reasoning_effort: str = "high",
     provider: Optional[AIProvider] = None,
     provider_name: str = "openai",
 ):
-    """Extract IoCs and TTPs with CoT prompting and output validation."""
-    try:
-        cache = get_cache()
-        cache_key = ResponseCache._make_key("ioc_extract", PROMPT_VERSION, text[:500], provider_name, model_name)
-        cached = cache.get(cache_key)
-        if cached:
-            logger.info("Returning cached IoC extraction")
-            return cached
+    """Extract IoCs and TTPs, then drop items the report does not contain."""
+    cache = get_cache()
+    cache_key = _cache_key("ioc_extract", provider_name, model_name, text)
+    cached = cache.get(cache_key)
+    if cached:
+        logger.info("Returning cached IoC extraction")
+        return cached
 
-        ai = _resolve_provider(provider, api_key, provider_name, model_name)
+    ai = _resolve_provider(provider, api_key, provider_name, model_name)
+    messages = [
+        Message(role="system", content=PromptTemplates.IOC_EXTRACTOR_SYSTEM),
+        Message(role="user", content=PromptTemplates.IOC_EXTRACTION_COT.format(text=text)),
+    ]
+    logger.info(f"Extracting IoCs/TTPs using {ai.provider_name}")
+    response = _call(ai, messages, "extract_iocs_ttps", EFFORT["ioc_extract"])
+    if logger.isEnabledFor(logging.DEBUG):
+        try:
+            debug_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs", "ioc_raw_response.txt")
+            with open(debug_path, "w", encoding="utf-8") as f:
+                f.write(response.content)
+        except Exception as dump_err:
+            logger.debug(f"Failed to dump raw response: {dump_err}")
 
-        messages = [
-            Message(role="system", content=PromptTemplates.IOC_EXTRACTOR_SYSTEM),
-            # Direct CoT extraction — no few-shot to avoid IoC contamination
-            Message(role="user", content=PromptTemplates.IOC_EXTRACTION_COT.format(text=text)),
-        ]
+    parsed = _parse_json(response, dict, "IoC JSON")
+    _, validated, warnings = OutputValidator.validate_ioc_response(parsed)
+    if warnings:
+        logger.warning(f"IoC validation warnings: {warnings}")
+    result = json.dumps(validated)
+    parsed_ok = True
 
-        logger.info(f"Extracting IoCs/TTPs using {ai.provider_name}")
-        response = ai.generate(messages, temperature=0.1)
-        _track_usage(response, "extract_iocs_ttps")
+    # ── Anti-hallucination: cross-check extracted data against source text ──
+    if parsed_ok:
+        try:
+            parsed_result = json.loads(result) if isinstance(result, str) else result
+            text_lower = text.lower()
+            hallucination_warnings = []
 
-        raw_content = response.content
-        logger.info(f"IoC raw response length: {len(raw_content)}, first 500: {raw_content[:500]}")
+            # Cross-check threat_actors FIRST (needed for tools dedup)
+            original_actors = parsed_result.get("threat_actors", [])
+            verified_actors = []
+            for actor in original_actors:
+                actor_str = str(actor).strip()
+                if actor_str.lower() in text_lower:
+                    verified_actors.append(actor_str)
+                else:
+                    hallucination_warnings.append(f"threat_actor '{actor_str}' NOT in source text — removed")
+            parsed_result["threat_actors"] = verified_actors
+            actors_lower = {a.lower() for a in verified_actors}
 
-        # Dump raw response only when DEBUG logging is enabled
-        if logger.isEnabledFor(logging.DEBUG):
-            try:
-                debug_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs", "ioc_raw_response.txt")
-                with open(debug_path, "w", encoding="utf-8") as f:
-                    f.write(raw_content)
-                logger.debug(f"Raw IoC response dumped to {debug_path} ({len(raw_content)} bytes)")
-            except Exception as dump_err:
-                logger.debug(f"Failed to dump raw response: {dump_err}")
+            # Cross-check tools_or_malware — each must appear in source text
+            # AND must NOT be a threat actor name (AI often confuses the two)
+            original_tools = parsed_result.get("tools_or_malware", [])
+            verified_tools = []
+            for tool in original_tools:
+                tool_str = str(tool).strip()
+                if tool_str.lower() in actors_lower:
+                    hallucination_warnings.append(f"tools_or_malware '{tool_str}' is a threat actor — removed")
+                    continue
+                if tool_str.lower() in text_lower:
+                    verified_tools.append(tool_str)
+                else:
+                    hallucination_warnings.append(f"tools_or_malware '{tool_str}' NOT in source text — removed")
+            parsed_result["tools_or_malware"] = verified_tools
 
-        # Extract JSON from response (handles thinking blocks, markdown, etc.)
-        cleaned = extract_json_from_response(raw_content)
+            # Cross-check file_hashes — each must appear in source text
+            ioc = parsed_result.get("indicators_of_compromise", {})
+            original_hashes = ioc.get("file_hashes", [])
+            verified_hashes = []
+            for h in original_hashes:
+                h_str = str(h).strip()
+                if h_str.lower() in text_lower:
+                    verified_hashes.append(h_str)
+                else:
+                    hallucination_warnings.append(f"file_hash '{h_str[:20]}...' NOT in source text — removed")
+            ioc["file_hashes"] = verified_hashes
 
-        # Validate and repair output
-        parsed_ok = False
-        is_valid, parsed = OutputValidator.validate_json(cleaned)
-        if is_valid and isinstance(parsed, dict):
-            _, validated, warnings = OutputValidator.validate_ioc_response(parsed)
-            if warnings:
-                logger.warning(f"IoC validation warnings: {warnings}")
-            result = json.dumps(validated)
-            parsed_ok = True
-        else:
-            # Second attempt: try the full raw content directly
-            is_valid2, parsed2 = OutputValidator.validate_json(raw_content)
-            if is_valid2 and isinstance(parsed2, dict):
-                _, validated2, warnings2 = OutputValidator.validate_ioc_response(parsed2)
-                result = json.dumps(validated2)
-                parsed_ok = True
-                logger.info("IoC extraction: second-pass JSON parse succeeded")
-            else:
-                logger.warning(f"IoC extraction returned invalid JSON. Cleaned first 300: {cleaned[:300]}")
-                result = "{}"  # Return empty JSON, not raw text
+            # Cross-check domains — each must appear in source text
+            original_domains = ioc.get("domains", [])
+            verified_domains = []
+            for d in original_domains:
+                d_str = str(d).strip()
+                if d_str.lower() in text_lower:
+                    verified_domains.append(d_str)
+                else:
+                    hallucination_warnings.append(f"domain '{d_str}' NOT in source text — removed")
+            ioc["domains"] = verified_domains
 
-        # ── Anti-hallucination: cross-check extracted data against source text ──
-        if parsed_ok:
-            try:
-                parsed_result = json.loads(result) if isinstance(result, str) else result
-                text_lower = text.lower()
-                hallucination_warnings = []
+            # Cross-check IPs
+            original_ips = ioc.get("ips", [])
+            verified_ips = []
+            for ip in original_ips:
+                ip_str = str(ip).strip()
+                # Also check defanged versions
+                if ip_str in text or ip_str.replace('.', '[.]') in text:
+                    verified_ips.append(ip_str)
+                else:
+                    hallucination_warnings.append(f"ip '{ip_str}' NOT in source text — removed")
+            ioc["ips"] = verified_ips
 
-                # Cross-check threat_actors FIRST (needed for tools dedup)
-                original_actors = parsed_result.get("threat_actors", [])
-                verified_actors = []
-                for actor in original_actors:
-                    actor_str = str(actor).strip()
-                    if actor_str.lower() in text_lower:
-                        verified_actors.append(actor_str)
-                    else:
-                        hallucination_warnings.append(f"threat_actor '{actor_str}' NOT in source text — removed")
-                parsed_result["threat_actors"] = verified_actors
-                actors_lower = {a.lower() for a in verified_actors}
+            # Cross-check URLs
+            original_urls = ioc.get("urls", [])
+            verified_urls = []
+            for u in original_urls:
+                u_str = str(u).strip()
+                # Check both original and defanged forms
+                u_check = u_str.replace('http://', '').replace('https://', '').split('/')[0]
+                if u_check.lower() in text_lower or u_str.lower() in text_lower:
+                    verified_urls.append(u_str)
+                else:
+                    hallucination_warnings.append(f"url '{u_str}' NOT in source text — removed")
+            ioc["urls"] = verified_urls
 
-                # Cross-check tools_or_malware — each must appear in source text
-                # AND must NOT be a threat actor name (AI often confuses the two)
-                original_tools = parsed_result.get("tools_or_malware", [])
-                verified_tools = []
-                for tool in original_tools:
-                    tool_str = str(tool).strip()
-                    if tool_str.lower() in actors_lower:
-                        hallucination_warnings.append(f"tools_or_malware '{tool_str}' is a threat actor — removed")
-                        continue
-                    if tool_str.lower() in text_lower:
-                        verified_tools.append(tool_str)
-                    else:
-                        hallucination_warnings.append(f"tools_or_malware '{tool_str}' NOT in source text — removed")
-                parsed_result["tools_or_malware"] = verified_tools
+            parsed_result["indicators_of_compromise"] = ioc
 
-                # Cross-check file_hashes — each must appear in source text
-                ioc = parsed_result.get("indicators_of_compromise", {})
-                original_hashes = ioc.get("file_hashes", [])
-                verified_hashes = []
-                for h in original_hashes:
-                    h_str = str(h).strip()
-                    if h_str.lower() in text_lower:
-                        verified_hashes.append(h_str)
-                    else:
-                        hallucination_warnings.append(f"file_hash '{h_str[:20]}...' NOT in source text — removed")
-                ioc["file_hashes"] = verified_hashes
+            if hallucination_warnings:
+                logger.warning(
+                    f"Anti-hallucination filter removed {len(hallucination_warnings)} items: "
+                    + "; ".join(hallucination_warnings[:10])
+                )
 
-                # Cross-check domains — each must appear in source text
-                original_domains = ioc.get("domains", [])
-                verified_domains = []
-                for d in original_domains:
-                    d_str = str(d).strip()
-                    if d_str.lower() in text_lower:
-                        verified_domains.append(d_str)
-                    else:
-                        hallucination_warnings.append(f"domain '{d_str}' NOT in source text — removed")
-                ioc["domains"] = verified_domains
+            # ── Auto-extract tools_or_malware if AI missed them ──────────
+            # Scan the source text for common malware/tool patterns
+            if not parsed_result.get("tools_or_malware"):
+                logger.info("tools_or_malware empty — running text-based extraction fallback")
+                # Known malware/tool naming patterns: CamelCase words, words with "Loader",
+                # "Backdoor", "RAT", "Dropper", "Stealer" suffixes, etc.
+                import re as _re
+                # Extract capitalized compound words that look like malware names
+                # Pattern: Words like ShadowPad, CobaltStrike, SpyderLoader, RPipeCommander
+                candidates = set()
 
-                # Cross-check IPs
-                original_ips = ioc.get("ips", [])
-                verified_ips = []
-                for ip in original_ips:
-                    ip_str = str(ip).strip()
-                    # Also check defanged versions
-                    if ip_str in text or ip_str.replace('.', '[.]') in text:
-                        verified_ips.append(ip_str)
-                    else:
-                        hallucination_warnings.append(f"ip '{ip_str}' NOT in source text — removed")
-                ioc["ips"] = verified_ips
+                # Pattern 1: CamelCase or compound names (2+ capital letters in a word)
+                for m in _re.finditer(r'\b([A-Z][a-z]+(?:[A-Z][a-z]+)+)\b', text):
+                    candidates.add(m.group(1))
 
-                # Cross-check URLs
-                original_urls = ioc.get("urls", [])
-                verified_urls = []
-                for u in original_urls:
-                    u_str = str(u).strip()
-                    # Check both original and defanged forms
-                    u_check = u_str.replace('http://', '').replace('https://', '').split('/')[0]
-                    if u_check.lower() in text_lower or u_str.lower() in text_lower:
-                        verified_urls.append(u_str)
-                    else:
-                        hallucination_warnings.append(f"url domain NOT in source text — removed")
-                ioc["urls"] = verified_urls
-
-                parsed_result["indicators_of_compromise"] = ioc
-
-                if hallucination_warnings:
-                    logger.warning(
-                        f"Anti-hallucination filter removed {len(hallucination_warnings)} items: "
-                        + "; ".join(hallucination_warnings[:10])
-                    )
-
-                # ── Auto-extract tools_or_malware if AI missed them ──────────
-                # Scan the source text for common malware/tool patterns
-                if not parsed_result.get("tools_or_malware"):
-                    logger.info("tools_or_malware empty — running text-based extraction fallback")
-                    # Known malware/tool naming patterns: CamelCase words, words with "Loader",
-                    # "Backdoor", "RAT", "Dropper", "Stealer" suffixes, etc.
-                    import re as _re
-                    # Extract capitalized compound words that look like malware names
-                    # Pattern: Words like ShadowPad, CobaltStrike, SpyderLoader, RPipeCommander
-                    candidates = set()
-
-                    # Pattern 1: CamelCase or compound names (2+ capital letters in a word)
-                    for m in _re.finditer(r'\b([A-Z][a-z]+(?:[A-Z][a-z]+)+)\b', text):
+                # Pattern 2: Known suffixes for tools/malware
+                tool_suffixes = [
+                    r'(?:Loader|Backdoor|RAT|Dropper|Stealer|Implant|Beacon|Agent|'
+                    r'Commander|Injector|Downloader|Rootkit|Wiper|Ransomware|Trojan|'
+                    r'Keylogger|Exploit|Payload|Shell|Miner|Botnet|Proxy|Tunnel)'
+                ]
+                for suffix_pat in tool_suffixes:
+                    for m in _re.finditer(r'\b(\w+' + suffix_pat + r')\b', text):
                         candidates.add(m.group(1))
 
-                    # Pattern 2: Known suffixes for tools/malware
-                    tool_suffixes = [
-                        r'(?:Loader|Backdoor|RAT|Dropper|Stealer|Implant|Beacon|Agent|'
-                        r'Commander|Injector|Downloader|Rootkit|Wiper|Ransomware|Trojan|'
-                        r'Keylogger|Exploit|Payload|Shell|Miner|Botnet|Proxy|Tunnel)'
-                    ]
-                    for suffix_pat in tool_suffixes:
-                        for m in _re.finditer(r'\b(\w+' + suffix_pat + r')\b', text):
-                            candidates.add(m.group(1))
+                # Pattern 3: Known malware names commonly seen in threat reports
+                known_malware = [
+                    'ShadowPad', 'Cobalt Strike', 'Mimikatz', 'Metasploit',
+                    'PlugX', 'Spyder', 'RPipeCommander', 'ScatterBee',
+                    'NightDoor', 'Brute Ratel', 'Sliver', 'SodaMaster',
+                    'IcedID', 'QakBot', 'Emotet', 'TrickBot', 'BazarLoader',
+                    'Beacon', 'Meterpreter', 'BloodHound', 'Rubeus',
+                    'SharpHound', 'LaZagne', 'PsExec', 'WinPEAS',
+                    'LinPEAS', 'Chisel', 'Ngrok', 'Impacket',
+                    'DynoWiper', 'PromptSpy', 'MiniDump',
+                ]
+                for name in known_malware:
+                    if name.lower() in text_lower:
+                        candidates.add(name)
 
-                    # Pattern 3: Known malware names commonly seen in threat reports
-                    known_malware = [
-                        'ShadowPad', 'Cobalt Strike', 'Mimikatz', 'Metasploit',
-                        'PlugX', 'Spyder', 'RPipeCommander', 'ScatterBee',
-                        'NightDoor', 'Brute Ratel', 'Sliver', 'SodaMaster',
-                        'IcedID', 'QakBot', 'Emotet', 'TrickBot', 'BazarLoader',
-                        'Beacon', 'Meterpreter', 'BloodHound', 'Rubeus',
-                        'SharpHound', 'LaZagne', 'PsExec', 'WinPEAS',
-                        'LinPEAS', 'Chisel', 'Ngrok', 'Impacket',
-                        'DynoWiper', 'PromptSpy', 'MiniDump',
-                    ]
-                    for name in known_malware:
-                        if name.lower() in text_lower:
-                            candidates.add(name)
+                # Filter: must appear at least twice in text (reduces noise)
+                # and must not be a known threat actor group name
+                known_actors_lower = {a.lower() for a in parsed_result.get("threat_actors", [])}
+                # Also exclude campaign names (they go in "campaigns", not tools)
+                known_campaigns_lower = {c.lower() for c in parsed_result.get("campaigns", [])}
+                # Common non-malware words and security vendor names to exclude
+                exclude_lower = {
+                    # Generic words
+                    'microsoft', 'windows', 'linux', 'google', 'facebook',
+                    'twitter', 'github', 'figure', 'table', 'overview',
+                    'appendix', 'references', 'conclusion', 'background',
+                    'however', 'moreover', 'furthermore', 'therefore',
+                    'indicators', 'compromise', 'research', 'attribution',
+                    'javascript', 'powershell', 'typescript', 'dockerfile',
+                    # Abbreviations that aren't tools
+                    'iocs', 'ttps', 'cves', 'apts',
+                    # Security vendors (not malware)
+                    'sentinelone', 'crowdstrike', 'mandiant', 'fireeye',
+                    'kaspersky', 'symantec', 'mcafee', 'trendmicro',
+                    'paloalto', 'fortinet', 'checkpoint', 'sophos',
+                    'bitdefender', 'carbonblack', 'cylance', 'webroot',
+                    'malwarebytes', 'avast', 'norton', 'eset',
+                    # Common non-tool CamelCase words
+                    'youtube', 'linkedin', 'facebook', 'stackoverflow',
+                    'wordpress', 'outlook', 'onedrive', 'sharepoint',
+                    'virustotal', 'hybridanalysis', 'anyrun',
+                }
 
-                    # Filter: must appear at least twice in text (reduces noise)
-                    # and must not be a known threat actor group name
-                    known_actors_lower = {a.lower() for a in parsed_result.get("threat_actors", [])}
-                    # Also exclude campaign names (they go in "campaigns", not tools)
-                    known_campaigns_lower = {c.lower() for c in parsed_result.get("campaigns", [])}
-                    # Common non-malware words and security vendor names to exclude
-                    exclude_lower = {
-                        # Generic words
-                        'microsoft', 'windows', 'linux', 'google', 'facebook',
-                        'twitter', 'github', 'figure', 'table', 'overview',
-                        'appendix', 'references', 'conclusion', 'background',
-                        'however', 'moreover', 'furthermore', 'therefore',
-                        'indicators', 'compromise', 'research', 'attribution',
-                        'javascript', 'powershell', 'typescript', 'dockerfile',
-                        # Abbreviations that aren't tools
-                        'iocs', 'ttps', 'cves', 'apts',
-                        # Security vendors (not malware)
-                        'sentinelone', 'crowdstrike', 'mandiant', 'fireeye',
-                        'kaspersky', 'symantec', 'mcafee', 'trendmicro',
-                        'paloalto', 'fortinet', 'checkpoint', 'sophos',
-                        'bitdefender', 'carbonblack', 'cylance', 'webroot',
-                        'malwarebytes', 'avast', 'norton', 'eset',
-                        # Common non-tool CamelCase words
-                        'youtube', 'linkedin', 'facebook', 'stackoverflow',
-                        'wordpress', 'outlook', 'onedrive', 'sharepoint',
-                        'virustotal', 'hybridanalysis', 'anyrun',
-                    }
+                extracted_tools = []
+                for candidate in candidates:
+                    c_lower = candidate.lower()
+                    if c_lower in known_actors_lower:
+                        continue
+                    if c_lower in known_campaigns_lower:
+                        continue
+                    if c_lower in exclude_lower:
+                        continue
+                    if len(candidate) < 3:
+                        continue
+                    # Must appear in text (already guaranteed by regex, but double-check)
+                    occurrences = text_lower.count(c_lower)
+                    if occurrences >= 2:
+                        extracted_tools.append(candidate)
 
-                    extracted_tools = []
-                    for candidate in candidates:
-                        c_lower = candidate.lower()
-                        if c_lower in known_actors_lower:
-                            continue
-                        if c_lower in known_campaigns_lower:
-                            continue
-                        if c_lower in exclude_lower:
-                            continue
-                        if len(candidate) < 3:
-                            continue
-                        # Must appear in text (already guaranteed by regex, but double-check)
-                        occurrences = text_lower.count(c_lower)
-                        if occurrences >= 2:
-                            extracted_tools.append(candidate)
+                if extracted_tools:
+                    parsed_result["tools_or_malware"] = extracted_tools
+                    logger.info(f"Text-based extraction found {len(extracted_tools)} tools/malware: {extracted_tools}")
 
-                    if extracted_tools:
-                        parsed_result["tools_or_malware"] = extracted_tools
-                        logger.info(f"Text-based extraction found {len(extracted_tools)} tools/malware: {extracted_tools}")
+            result = json.dumps(parsed_result)
+        except Exception as halluc_err:
+            logger.warning(f"Anti-hallucination check failed (non-critical): {halluc_err}")
 
-                result = json.dumps(parsed_result)
-            except Exception as halluc_err:
-                logger.warning(f"Anti-hallucination check failed (non-critical): {halluc_err}")
+    # ── Sparse result retry ───────────────────────────────────────
+    # If the AI returned very few IoCs despite a long article, retry
+    # with a simplified, extraction-focused prompt (no restrictive rules)
+    if parsed_ok and len(text) > 2000:
+        try:
+            parsed_result = json.loads(result) if isinstance(result, str) else result
+            ioc = parsed_result.get("indicators_of_compromise", {})
+            total_iocs = sum(len(v) for v in ioc.values() if isinstance(v, list))
+            total_ttps = len(parsed_result.get("ttps", []))
 
-        # ── Sparse result retry ───────────────────────────────────────
-        # If the AI returned very few IoCs despite a long article, retry
-        # with a simplified, extraction-focused prompt (no restrictive rules)
-        if parsed_ok and len(text) > 2000:
-            try:
-                parsed_result = json.loads(result) if isinstance(result, str) else result
-                ioc = parsed_result.get("indicators_of_compromise", {})
-                total_iocs = sum(len(v) for v in ioc.values() if isinstance(v, list))
-                total_ttps = len(parsed_result.get("ttps", []))
+            if total_iocs + total_ttps < 5:
+                logger.warning(
+                    f"Sparse IoC result ({total_iocs} IoCs, {total_ttps} TTPs) from "
+                    f"{len(text)} char article. Retrying with simplified extraction prompt."
+                )
+                # Use a DIFFERENT, simpler prompt — no few-shot, no restrictive rules
+                retry_prompt = (
+                    "Extract EVERY indicator of compromise and MITRE ATT&CK technique from this threat report.\n"
+                    "Be exhaustive. Include ALL: IP addresses, domains, URLs, email addresses, "
+                    "file hashes (MD5/SHA1/SHA256), filenames, file paths, registry keys, "
+                    "process names, command-line strings, and behavioral TTPs.\n"
+                    "Include tools/malware names, threat actor names, CVEs, and campaigns.\n"
+                    "For TTPs, map EVERY observed behavior to the most specific MITRE technique.\n\n"
+                    "Return ONLY valid JSON with this structure:\n"
+                    '{"sigma_title":"...","sigma_description":"...",'
+                    '"indicators_of_compromise":{"ips":[],"domains":[],"urls":[],"email_addresses":[],'
+                    '"file_hashes":[],"filenames":[],"registry_keys":[],"process_names":[],"malicious_commands":[]},'
+                    '"ttps":[{"mitre_id":"TXXXX.XXX","technique_name":"","tactic":"","description":""}],'
+                    '"suspicious_patterns":[],"process_chains":[],"cves":[],'
+                    '"tools_or_malware":[],"threat_actors":[],"campaigns":[],'
+                    '"malicious_execution_chains":[],"image_based_indicators":[],'
+                    '"obfuscations_refanged":[],"confidence_level":"high/medium/low","notes":""}\n\n'
+                    "THREAT REPORT:\n" + text
+                )
+                retry_messages = [
+                    Message(role="system", content=(
+                        "You are a threat intelligence IoC extraction engine. "
+                        "Extract ALL indicators exhaustively. Output valid JSON only."
+                    )),
+                    Message(role="user", content=retry_prompt),
+                ]
+                retry_response = _call(ai, retry_messages, "extract_iocs_ttps_retry", EFFORT["ioc_extract"], temperature=0.2)
 
-                if total_iocs + total_ttps < 5:
-                    logger.warning(
-                        f"Sparse IoC result ({total_iocs} IoCs, {total_ttps} TTPs) from "
-                        f"{len(text)} char article. Retrying with simplified extraction prompt."
-                    )
-                    # Use a DIFFERENT, simpler prompt — no few-shot, no restrictive rules
-                    retry_prompt = (
-                        "Extract EVERY indicator of compromise and MITRE ATT&CK technique from this threat report.\n"
-                        "Be exhaustive. Include ALL: IP addresses, domains, URLs, email addresses, "
-                        "file hashes (MD5/SHA1/SHA256), filenames, file paths, registry keys, "
-                        "process names, command-line strings, and behavioral TTPs.\n"
-                        "Include tools/malware names, threat actor names, CVEs, and campaigns.\n"
-                        "For TTPs, map EVERY observed behavior to the most specific MITRE technique.\n\n"
-                        "Return ONLY valid JSON with this structure:\n"
-                        '{"sigma_title":"...","sigma_description":"...",'
-                        '"indicators_of_compromise":{"ips":[],"domains":[],"urls":[],"email_addresses":[],'
-                        '"file_hashes":[],"filenames":[],"registry_keys":[],"process_names":[],"malicious_commands":[]},'
-                        '"ttps":[{"mitre_id":"TXXXX.XXX","technique_name":"","tactic":"","description":""}],'
-                        '"suspicious_patterns":[],"process_chains":[],"cves":[],'
-                        '"tools_or_malware":[],"threat_actors":[],"campaigns":[],'
-                        '"malicious_execution_chains":[],"image_based_indicators":[],'
-                        '"obfuscations_refanged":[],"confidence_level":"high/medium/low","notes":""}\n\n'
-                        "THREAT REPORT:\n" + text
-                    )
-                    retry_messages = [
-                        Message(role="system", content=(
-                            "You are a threat intelligence IoC extraction engine. "
-                            "Extract ALL indicators exhaustively. Output valid JSON only."
-                        )),
-                        Message(role="user", content=retry_prompt),
-                    ]
-                    retry_response = ai.generate(retry_messages, temperature=0.2)
-                    _track_usage(retry_response, "extract_iocs_ttps_retry")
+                retry_cleaned = extract_json_from_response(retry_response.content)
+                retry_valid, retry_parsed = OutputValidator.validate_json(retry_cleaned)
+                if retry_valid and isinstance(retry_parsed, dict):
+                    retry_ioc = retry_parsed.get("indicators_of_compromise", {})
+                    retry_total = sum(len(v) for v in retry_ioc.values() if isinstance(v, list))
+                    retry_ttps = len(retry_parsed.get("ttps", []))
 
-                    retry_cleaned = extract_json_from_response(retry_response.content)
-                    retry_valid, retry_parsed = OutputValidator.validate_json(retry_cleaned)
-                    if retry_valid and isinstance(retry_parsed, dict):
-                        retry_ioc = retry_parsed.get("indicators_of_compromise", {})
-                        retry_total = sum(len(v) for v in retry_ioc.values() if isinstance(v, list))
-                        retry_ttps = len(retry_parsed.get("ttps", []))
+                    if retry_total + retry_ttps > total_iocs + total_ttps:
+                        _, retry_validated, _ = OutputValidator.validate_ioc_response(retry_parsed)
+                        result = json.dumps(retry_validated)
+                        logger.info(
+                            f"Retry improved results: {retry_total} IoCs, {retry_ttps} TTPs "
+                            f"(was {total_iocs} IoCs, {total_ttps} TTPs)"
+                        )
+                    else:
+                        logger.info("Retry did not improve results, keeping original")
+        except Exception as retry_err:
+            logger.warning(f"Sparse result retry failed (non-critical): {retry_err}")
 
-                        if retry_total + retry_ttps > total_iocs + total_ttps:
-                            _, retry_validated, _ = OutputValidator.validate_ioc_response(retry_parsed)
-                            result = json.dumps(retry_validated)
-                            logger.info(
-                                f"Retry improved results: {retry_total} IoCs, {retry_ttps} TTPs "
-                                f"(was {total_iocs} IoCs, {total_ttps} TTPs)"
-                            )
-                        else:
-                            logger.info("Retry did not improve results, keeping original")
-            except Exception as retry_err:
-                logger.warning(f"Sparse result retry failed (non-critical): {retry_err}")
-
-        # Only cache successfully parsed results
-        if parsed_ok:
-            cache.set(cache_key, result)
-        logger.info(
-            f"IoC/TTP extraction complete",
-            extra={"provider": ai.provider_name, "model": response.model, "tokens": response.usage.total_tokens},
-        )
-        return result
-
-    except Exception as e:
-        logger.error(f"Error in IoC/TTP extraction: {e}", exc_info=True)
-        return "{}"
+    cache.set(cache_key, result)
+    logger.info(
+        "IoC/TTP extraction complete",
+        extra={"provider": ai.provider_name, "model": response.model, "tokens": response.usage.total_tokens},
+    )
+    return result
 
 
 ################################################################################
@@ -514,41 +511,26 @@ def generate_more_sigma_rules_from_article(
     images_ocr_text: str,
     api_key: str = "",
     model_name: str = None,
-    reasoning_effort: str = "high",
     provider: Optional[AIProvider] = None,
     provider_name: str = "openai",
 ) -> str:
-    """Generate Sigma rules with CoT prompting and few-shot examples."""
-    try:
-        ai = _resolve_provider(provider, api_key, provider_name, model_name)
-
-        messages = [
-            Message(role="system", content=PromptTemplates.DETECTION_ENGINEER_SYSTEM),
-            # Few-shot example
-            Message(role="user", content="Generate a Sigma rule for PowerShell download-and-execute behavior"),
-            Message(role="assistant", content=FewShotExamples.SIGMA_RULE_EXAMPLE),
-            # Actual request with CoT
-            Message(role="user", content=PromptTemplates.SIGMA_GENERATION_COT.format(
-                article_text=article_text,
-                images_ocr_text=images_ocr_text,
-            )),
-        ]
-
-        logger.info(f"Generating Sigma rules from article using {ai.provider_name}")
-        response = ai.generate(messages, temperature=0.1)
-        _track_usage(response, "generate_sigma_rules")
-        result = response.content.strip()
-
-        # Validate Sigma output
-        is_valid, warnings = OutputValidator.validate_sigma_yaml(result)
-        if warnings:
-            logger.warning(f"Sigma validation warnings: {warnings}")
-
-        return result
-
-    except Exception as e:
-        logger.error(f"Error generating Sigma rules: {e}", exc_info=True)
-        return "Error generating extra Sigma rules."
+    """Behavior-based Sigma drafts for the report, as multi-document YAML."""
+    ai = _resolve_provider(provider, api_key, provider_name, model_name)
+    messages = [
+        Message(role="system", content=PromptTemplates.DETECTION_ENGINEER_SYSTEM),
+        Message(role="user", content="Generate a Sigma rule for PowerShell download-and-execute behavior"),
+        Message(role="assistant", content=FewShotExamples.SIGMA_RULE_EXAMPLE),
+        Message(role="user", content=PromptTemplates.SIGMA_GENERATION_COT.format(
+            article_text=article_text,
+            images_ocr_text=images_ocr_text,
+        )),
+    ]
+    logger.info(f"Generating Sigma rules from article using {ai.provider_name}")
+    result = _call(ai, messages, "generate_sigma_rules", EFFORT["sigma"]).content.strip()
+    _, warnings = OutputValidator.validate_sigma_yaml(result)
+    if warnings:
+        logger.warning(f"Sigma validation warnings: {warnings}")
+    return result
 
 
 ################################################################################
@@ -560,60 +542,30 @@ def convert_sigma_to_siem_queries(
     sigma_rules: str,
     api_key: str = "",
     model_name: str = None,
-    reasoning_effort: str = "high",
     provider: Optional[AIProvider] = None,
     provider_name: str = "openai",
 ) -> dict:
-    """Convert Sigma rules to SIEM queries with validation."""
-    try:
-        cache = get_cache()
-        cache_key = ResponseCache._make_key("siem_convert", PROMPT_VERSION, sigma_rules[:500], provider_name)
-        cached = cache.get(cache_key)
-        if cached:
-            logger.info("Returning cached SIEM queries")
-            return cached
+    """Splunk, QRadar, Elastic and Sentinel versions of the drafts."""
+    cache = get_cache()
+    cache_key = _cache_key("siem_convert", provider_name, model_name, sigma_rules)
+    cached = cache.get(cache_key)
+    if cached:
+        logger.info("Returning cached SIEM queries")
+        return cached
 
-        ai = _resolve_provider(provider, api_key, provider_name, model_name)
-
-        messages = [
-            Message(role="system", content=PromptTemplates.SIEM_SPECIALIST_SYSTEM),
-            # Few-shot example
-            Message(role="user", content="Convert this Sigma rule to SIEM queries: PowerShell download and execute detection"),
-            Message(role="assistant", content=FewShotExamples.SIEM_QUERY_EXAMPLE),
-            # Actual request with CoT
-            Message(role="user", content=PromptTemplates.SIEM_CONVERSION_COT.format(sigma_rules=sigma_rules)),
-        ]
-
-        response = ai.generate(messages, temperature=0.1)
-        _track_usage(response, "convert_siem_queries")
-
-        # Strip markdown code fences before JSON parsing
-        cleaned_content = extract_json_from_response(response.content)
-
-        # Validate and repair output
-        is_valid, parsed = OutputValidator.validate_json(cleaned_content)
-        if is_valid and isinstance(parsed, dict):
-            _, validated, warnings = OutputValidator.validate_siem_response(parsed)
-            if warnings:
-                logger.warning(f"SIEM validation warnings: {warnings}")
-            siem_queries = validated
-        else:
-            logger.warning("SIEM conversion returned invalid JSON, using fallback")
-            siem_queries = create_fallback_siem_queries(sigma_rules)
-
-        cache.set(cache_key, siem_queries)
-        logger.info(
-            f"SIEM query conversion complete",
-            extra={"provider": ai.provider_name, "model": response.model},
-        )
-        return siem_queries
-
-    except json.JSONDecodeError as e:
-        logger.warning(f"JSON parse error in SIEM conversion: {e}")
-        return create_fallback_siem_queries(sigma_rules)
-    except Exception as e:
-        logger.error(f"Error converting Sigma to SIEM: {e}", exc_info=True)
-        return create_fallback_siem_queries(sigma_rules)
+    ai = _resolve_provider(provider, api_key, provider_name, model_name)
+    messages = [
+        Message(role="system", content=PromptTemplates.SIEM_SPECIALIST_SYSTEM),
+        Message(role="user", content="Convert this Sigma rule to SIEM queries: PowerShell download and execute detection"),
+        Message(role="assistant", content=FewShotExamples.SIEM_QUERY_EXAMPLE),
+        Message(role="user", content=PromptTemplates.SIEM_CONVERSION_COT.format(sigma_rules=sigma_rules)),
+    ]
+    response = _call(ai, messages, "convert_siem_queries", EFFORT["siem"])
+    _, siem_queries, warnings = OutputValidator.validate_siem_response(_parse_json(response, dict, "SIEM query JSON"))
+    if warnings:
+        logger.warning(f"SIEM validation warnings: {warnings}")
+    cache.set(cache_key, siem_queries)
+    return siem_queries
 
 
 ################################################################################
@@ -626,104 +578,56 @@ def generate_atomic_tests_from_sigma(
     threat_context: str = "",
     api_key: str = "",
     model_name: str = None,
-    reasoning_effort: str = "high",
     provider: Optional[AIProvider] = None,
     provider_name: str = "openai",
 ) -> list:
-    """Generate Atomic Red Team test scenarios for each Sigma rule."""
+    """Atomic Red Team-style test scenarios for the drafts."""
+    ctx = threat_context[:3000] if threat_context else "No additional threat context available."
+    cache = get_cache()
+    cache_key = _cache_key("atomic_tests", provider_name, model_name, sigma_rules, ctx)
+    cached = cache.get(cache_key)
+    if cached:
+        logger.info("Returning cached atomic tests")
+        return cached
+
+    ai = _resolve_provider(provider, api_key, provider_name, model_name)
+    messages = [
+        Message(role="system", content=PromptTemplates.ATOMIC_TEST_ENGINEER_SYSTEM),
+        Message(role="user", content="Generate an atomic test scenario for a Sigma rule detecting PowerShell download and execute behavior"),
+        Message(role="assistant", content=FewShotExamples.ATOMIC_TEST_EXAMPLE),
+        Message(role="user", content=PromptTemplates.ATOMIC_TEST_GENERATION_COT.format(sigma_rules=sigma_rules, threat_context=ctx)),
+    ]
+    logger.info(f"Generating atomic test scenarios using {ai.provider_name}")
+    response = _call(ai, messages, "generate_atomic_tests", EFFORT["atomic"])
     try:
-        cache = get_cache()
-        cache_key = ResponseCache._make_key("atomic_tests", PROMPT_VERSION, sigma_rules[:500], provider_name)
-        cached = cache.get(cache_key)
-        if cached:
-            logger.info("Returning cached atomic tests")
-            return cached
+        tests = _parse_json(response, list, "atomic test JSON")
+    except ModelOutputError:
+        # Models sometimes return several arrays back to back: take the first complete one.
+        tests = _first_json_array(response.content)
+        if tests is None:
+            raise
+    cache.set(cache_key, tests)
+    logger.info(f"Generated {len(tests)} atomic test scenarios")
+    return tests
 
-        ai = _resolve_provider(provider, api_key, provider_name, model_name)
 
-        # Build threat context summary (truncate to avoid token overflow)
-        ctx = threat_context[:3000] if threat_context else "No additional threat context available."
-
-        messages = [
-            Message(role="system", content=PromptTemplates.ATOMIC_TEST_ENGINEER_SYSTEM),
-            # Few-shot example
-            Message(role="user", content="Generate an atomic test scenario for a Sigma rule detecting PowerShell download and execute behavior"),
-            Message(role="assistant", content=FewShotExamples.ATOMIC_TEST_EXAMPLE),
-            # Actual request with CoT
-            Message(role="user", content=PromptTemplates.ATOMIC_TEST_GENERATION_COT.format(
-                sigma_rules=sigma_rules,
-                threat_context=ctx,
-            )),
-        ]
-
-        logger.info(f"Generating atomic test scenarios using {ai.provider_name}")
-        response = ai.generate(messages, temperature=0.1)
-        _track_usage(response, "generate_atomic_tests")
-
-        # Parse JSON array from response
-        raw_content = response.content
-        cleaned = extract_json_from_response(raw_content)
-
-        # Try to parse as JSON array
-        is_valid, parsed = OutputValidator.validate_json(cleaned)
-        if is_valid and isinstance(parsed, list):
-            cache.set(cache_key, parsed)
-            logger.info(f"Generated {len(parsed)} atomic test scenarios")
-            return parsed
-
-        # Fallback: try wrapping in array
-        if is_valid and isinstance(parsed, dict):
-            result = [parsed]
-            cache.set(cache_key, result)
-            logger.info("Generated 1 atomic test scenario (wrapped)")
-            return result
-
-        # Second attempt on raw content
-        is_valid2, parsed2 = OutputValidator.validate_json(raw_content)
-        if is_valid2 and isinstance(parsed2, list):
-            cache.set(cache_key, parsed2)
-            return parsed2
-
-        # Handle "Extra data" — AI returned multiple JSON objects/arrays concatenated
-        # Try to find and parse the first complete JSON array [...] in the response
-        import re as _re
-        bracket_start = cleaned.find('[')
-        if bracket_start >= 0:
-            depth = 0
-            for ci in range(bracket_start, len(cleaned)):
-                if cleaned[ci] == '[':
-                    depth += 1
-                elif cleaned[ci] == ']':
-                    depth -= 1
-                    if depth == 0:
-                        candidate = cleaned[bracket_start:ci+1]
-                        try:
-                            result = json.loads(candidate)
-                            if isinstance(result, list):
-                                cache.set(cache_key, result)
-                                logger.info(f"Generated {len(result)} atomic tests (bracket extraction)")
-                                return result
-                        except json.JSONDecodeError:
-                            pass
-                        break
-
-        # Try fixing common JSON issues: trailing commas, etc.
-        try:
-            fixed = _re.sub(r',\s*([}\]])', r'\1', cleaned)
-            result = json.loads(fixed)
-            if isinstance(result, list):
-                cache.set(cache_key, result)
-                logger.info(f"Generated {len(result)} atomic tests (fixed JSON)")
-                return result
-        except json.JSONDecodeError:
-            pass
-
-        logger.warning(f"Atomic test generation returned invalid JSON. First 300 chars: {cleaned[:300]}")
-        return []
-
-    except Exception as e:
-        logger.error(f"Error generating atomic tests: {e}", exc_info=True)
-        return []
+def _first_json_array(text: str):
+    start = text.find("[")
+    if start < 0:
+        return None
+    depth = 0
+    for i in range(start, len(text)):
+        if text[i] == "[":
+            depth += 1
+        elif text[i] == "]":
+            depth -= 1
+            if depth == 0:
+                try:
+                    found = json.loads(re.sub(r",\s*([}\]])", r"\1", text[start:i + 1]))
+                except json.JSONDecodeError:
+                    return None
+                return found if isinstance(found, list) else None
+    return None
 
 
 ################################################################################
@@ -737,93 +641,27 @@ def generate_threat_hunting_queries(
     iocs_summary: str,
     api_key: str = "",
     model_name: str = None,
-    reasoning_effort: str = "high",
     provider: Optional[AIProvider] = None,
     provider_name: str = "openai",
 ) -> dict:
-    """Generate comprehensive behavior-based threat hunting queries for each SIEM platform."""
-    try:
-        cache = get_cache()
-        cache_key = ResponseCache._make_key("hunting", PROMPT_VERSION, threat_summary[:300], provider_name)
-        cached = cache.get(cache_key)
-        if cached:
-            logger.info("Returning cached hunting queries")
-            return cached
+    """One behavior-based hunting query per SIEM platform."""
+    cache = get_cache()
+    cache_key = _cache_key("hunting", provider_name, model_name, threat_summary, ttps_summary, iocs_summary)
+    cached = cache.get(cache_key)
+    if cached:
+        logger.info("Returning cached hunting queries")
+        return cached
 
-        ai = _resolve_provider(provider, api_key, provider_name, model_name)
-
-        messages = [
-            Message(role="system", content=PromptTemplates.THREAT_HUNTING_SYSTEM),
-            Message(role="user", content=PromptTemplates.THREAT_HUNTING_GENERATION_COT.format(
-                threat_summary=threat_summary[:2000],
-                ttps_summary=ttps_summary[:1500],
-                iocs_summary=iocs_summary[:1500],
-            )),
-        ]
-
-        logger.info(f"Generating threat hunting queries using {ai.provider_name}")
-        response = ai.generate(messages, temperature=0.1)
-        _track_usage(response, "generate_hunting_queries")
-
-        cleaned = extract_json_from_response(response.content)
-        is_valid, parsed = OutputValidator.validate_json(cleaned)
-
-        if is_valid and isinstance(parsed, dict):
-            cache.set(cache_key, parsed)
-            logger.info("Threat hunting queries generated successfully")
-            return parsed
-
-        logger.warning("Hunting query generation returned invalid JSON")
-        return {}
-
-    except Exception as e:
-        logger.error(f"Error generating hunting queries: {e}", exc_info=True)
-        return {}
-
-
-def create_fallback_siem_queries(sigma_rules: str) -> dict:
-    """Create basic SIEM queries as fallback when AI conversion fails."""
-    try:
-        rules_text = sigma_rules.lower()
-
-        splunk_query = "index=* "
-        if "process" in rules_text:
-            splunk_query += '| search ProcessName=* '
-        if "command" in rules_text:
-            splunk_query += '| search CommandLine=* '
-        if "file" in rules_text:
-            splunk_query += '| search FileName=* '
-
-        qradar_query = "SELECT * FROM events WHERE "
-        conditions = []
-        if "process" in rules_text:
-            conditions.append("processname IS NOT NULL")
-        if "command" in rules_text:
-            conditions.append("commandline IS NOT NULL")
-        qradar_query += " AND ".join(conditions) if conditions else "1=1"
-
-        elastic_query = {"query": {"bool": {"must": []}}}
-        if "process" in rules_text:
-            elastic_query["query"]["bool"]["must"].append({"exists": {"field": "process.name"}})
-        if "command" in rules_text:
-            elastic_query["query"]["bool"]["must"].append({"exists": {"field": "process.command_line"}})
-
-        sentinel_query = "SecurityEvent | where "
-        s_conditions = []
-        if "process" in rules_text:
-            s_conditions.append('ProcessName contains ""')
-        if "command" in rules_text:
-            s_conditions.append('CommandLine contains ""')
-        sentinel_query += " and ".join(s_conditions) if s_conditions else "1=1"
-
-        fallback_note = "Basic fallback query. Please customize for your environment."
-        return {
-            "splunk": {"description": "Splunk SPL (fallback)", "query": splunk_query, "notes": fallback_note},
-            "qradar": {"description": "QRadar AQL (fallback)", "query": qradar_query, "notes": fallback_note},
-            "elastic": {"description": "Elasticsearch (fallback)", "query": json.dumps(elastic_query, indent=2), "notes": fallback_note},
-            "sentinel": {"description": "Sentinel KQL (fallback)", "query": sentinel_query, "notes": fallback_note},
-        }
-    except Exception as e:
-        logger.error(f"Error creating fallback SIEM queries: {e}")
-        err_entry = {"description": "Error", "query": "Error", "notes": str(e)}
-        return {"splunk": err_entry, "qradar": err_entry, "elastic": err_entry, "sentinel": err_entry}
+    ai = _resolve_provider(provider, api_key, provider_name, model_name)
+    messages = [
+        Message(role="system", content=PromptTemplates.THREAT_HUNTING_SYSTEM),
+        Message(role="user", content=PromptTemplates.THREAT_HUNTING_GENERATION_COT.format(
+            threat_summary=threat_summary[:2000],
+            ttps_summary=ttps_summary[:1500],
+            iocs_summary=iocs_summary[:1500],
+        )),
+    ]
+    logger.info(f"Generating threat hunting queries using {ai.provider_name}")
+    parsed = _parse_json(_call(ai, messages, "generate_hunting_queries", EFFORT["hunting"]), dict, "hunting query JSON")
+    cache.set(cache_key, parsed)
+    return parsed

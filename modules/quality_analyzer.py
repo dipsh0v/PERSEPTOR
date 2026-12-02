@@ -1,11 +1,11 @@
 import json
-import requests
 import re
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 from modules.ai.base_provider import AIProvider, Message
 from modules.ai.provider_factory import get_provider
 from modules.logging_config import get_logger
+from modules.net import fetch
 
 logger = get_logger("quality_analyzer")
 
@@ -128,7 +128,7 @@ class RuleConfidenceCalculator:
             else:
                 # Only "selection" with no operators — too simple
                 score *= 0.90
-                explanation.append(f"\u26a1 Simple condition without aggregation \u2014 consider adding filters or exclusions")
+                explanation.append("\u26a1 Simple condition without aggregation \u2014 consider adding filters or exclusions")
 
             # Check for complex patterns in all detection values (recursive)
             all_strings = self._count_detection_strings(detection)
@@ -645,8 +645,7 @@ class SigmaQA:
             bool: True if URL is accessible, False otherwise
         """
         try:
-            response = requests.head(url, timeout=5, allow_redirects=True)
-            return response.status_code == 200
+            return fetch(url, method="HEAD", timeout=5).status == 200
         except Exception:
             return False
 
@@ -767,7 +766,7 @@ IMPORTANT: Return ONLY the JSON object. No markdown, no explanations outside JSO
                 result["references"] = self._validate_references(result["references"])
 
             logger.info(
-                f"Rule generated successfully",
+                "Rule generated successfully",
                 extra={"provider": self.provider.provider_name, "model": response.model},
             )
             return result

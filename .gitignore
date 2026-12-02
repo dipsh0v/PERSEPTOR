@@ -117,3 +117,6 @@ data/
 
 # Local tool settings
 .claude/
+
+# uv
+.venv/

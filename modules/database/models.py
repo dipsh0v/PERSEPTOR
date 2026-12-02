@@ -33,6 +33,10 @@ def get_db_connection() -> sqlite3.Connection:
     return conn
 
 
+# Result parts stored as JSON, beyond the original columns.
+REPORT_JSON_COLUMNS = ("atomic_tests", "mitre_mapping", "sigma_match", "hunting_queries", "ioc_sigma_rules", "errors")
+
+
 def init_db():
     """Initialize database schema. Safe to call multiple times."""
     conn = get_db_connection()
@@ -55,7 +59,6 @@ def init_db():
                 timestamp TEXT NOT NULL,
                 threat_summary TEXT,
                 analysis_data TEXT,
-                yara_rules TEXT,
                 generated_sigma_rules TEXT,
                 siem_queries TEXT,
                 sigma_matches TEXT,
@@ -67,15 +70,13 @@ def init_db():
             )
         """)
 
-        # Migration: add atomic_tests and mitre_mapping columns if missing
-        try:
-            cursor.execute("ALTER TABLE analysis_reports ADD COLUMN atomic_tests TEXT")
-        except Exception:
-            pass  # Column already exists
-        try:
-            cursor.execute("ALTER TABLE analysis_reports ADD COLUMN mitre_mapping TEXT")
-        except Exception:
-            pass  # Column already exists
+        # Columns added after the first schema. Older databases get them here.
+        existing = {r[1] for r in cursor.execute("PRAGMA table_info(analysis_reports)")}
+        for column in REPORT_JSON_COLUMNS:
+            if column not in existing:
+                cursor.execute(f"ALTER TABLE analysis_reports ADD COLUMN {column} TEXT")
+        if "yara_rules" in existing:  # YARA was removed from the product
+            cursor.execute("ALTER TABLE analysis_reports DROP COLUMN yara_rules")
 
         # Generated Rules
         cursor.execute("""

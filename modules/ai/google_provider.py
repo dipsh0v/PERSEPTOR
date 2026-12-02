@@ -6,7 +6,7 @@ The static list below is the fallback; model_registry fetches the live list.
 import time
 from typing import List, Optional
 
-from modules.ai.base_provider import AIProvider, AIResponse, Message, ModelInfo, TokenUsage
+from modules.ai.base_provider import AIProvider, AIResponse, Message, ModelInfo, ModelOutputError, TokenUsage
 from modules.logging_config import get_logger
 
 logger = get_logger("ai.google")
@@ -77,6 +77,7 @@ class GoogleProvider(AIProvider):
         model: Optional[str] = None,
         temperature: float = 0.1,
         max_tokens: int = 16384,
+        effort: Optional[str] = None,
         **kwargs,
     ) -> AIResponse:
         model_id = self._resolve_model(model)
@@ -96,15 +97,23 @@ class GoogleProvider(AIProvider):
             "Google generation complete",
             extra={"model": model_id, "tokens": usage.total_tokens, "duration_ms": latency},
         )
-        return AIResponse(
+        finish = str(response.candidates[0].finish_reason or "") if response.candidates else ""
+        result = AIResponse(
             content=response.text or "",
             model=model_id,
             provider="google",
             usage=usage,
             latency_ms=latency,
-            finish_reason=str(response.candidates[0].finish_reason or "") if response.candidates else "",
+            finish_reason=finish,
             raw_response=response,
         )
+        if "MAX_TOKENS" in finish:
+            raise ModelOutputError("max_tokens", f"{model_id} reached its {max_tokens}-token output limit", "google", model_id, result)
+        if "SAFETY" in finish or "PROHIBITED" in finish or "BLOCKLIST" in finish:
+            raise ModelOutputError("refusal", f"{model_id} blocked the answer ({finish})", "google", model_id, result)
+        if not result.content.strip():
+            raise ModelOutputError("empty", f"{model_id} returned no text", "google", model_id, result)
+        return result
 
     def generate_stream(self, messages, model=None, temperature=0.1, max_tokens=16384, **kwargs):
         """Stream response chunks."""

@@ -13,6 +13,7 @@ from bs4 import BeautifulSoup
 
 from modules.content_fetcher import fetch_page_content
 from modules.logging_config import get_logger
+from modules.net import BlockedURL, fetch
 
 logger = get_logger("pipeline.fetch")
 
@@ -36,21 +37,11 @@ _HEX_FRAGMENT = re.compile(r"^[a-fA-F0-9]{16,32}$")
 
 
 def _get(url: str) -> BeautifulSoup:
-    """GET the page; retry once without TLS verification for sites with broken certificates."""
-    try:
-        session = requests.Session()
-        session.headers.update(_HEADERS)
-        resp = session.get(url, timeout=30, allow_redirects=True)
-        resp.raise_for_status()
-        return BeautifulSoup(resp.content, "html.parser")
-    except requests.exceptions.RequestException as e:
-        logger.warning(f"HTTP fetch failed for {url}: {e} — retrying with verify=False")
-        import urllib3
-
-        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-        resp = requests.get(url, timeout=30, headers=_HEADERS, allow_redirects=True, verify=False)
-        resp.raise_for_status()
-        return BeautifulSoup(resp.content, "html.parser")
+    """GET the page through the guarded client (public hosts only, redirects checked, size capped)."""
+    page = fetch(url, headers=_HEADERS)
+    if page.status >= 400:
+        raise requests.exceptions.HTTPError(f"{page.status} for {page.url}")
+    return BeautifulSoup(page.content, "html.parser")
 
 
 def _main_text(soup: BeautifulSoup) -> str:
@@ -129,8 +120,10 @@ def fetch_article(url: str) -> Tuple[str, BeautifulSoup, bool]:
     try:
         soup = _get(url)
         http_failed = False
+    except BlockedURL:
+        raise
     except requests.exceptions.RequestException as e:
-        logger.warning(f"HTTP retry also failed for {url}: {e} — will try Playwright")
+        logger.warning(f"HTTP fetch failed for {url}: {e} — will try Playwright")
         soup, http_failed = BeautifulSoup("", "html.parser"), True
 
     text = ""

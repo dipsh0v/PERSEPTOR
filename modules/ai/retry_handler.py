@@ -7,6 +7,7 @@ import time
 import random
 import functools
 from typing import Callable, Tuple, Type
+from modules.ai.base_provider import ModelOutputError
 from modules.logging_config import get_logger
 
 logger = get_logger("ai.retry")
@@ -89,6 +90,9 @@ def with_retry(
             for attempt in range(max_retries + 1):
                 try:
                     return func(*args, **kwargs)
+                except ModelOutputError:
+                    # The model answered; asking again with the same settings gives the same kind of answer.
+                    raise
                 except Exception as e:
                     classified = classify_error(e)
 

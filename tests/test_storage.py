@@ -1,0 +1,33 @@
+"""A saved report comes back with every part of the result."""
+
+from modules.database import ReportRepository
+
+
+def test_report_round_trip_keeps_all_parts():
+    report = {
+        "id": "rt-1",
+        "url": "https://example.com/r",
+        "threat_summary": "s",
+        "analysis_data": {"ttps": []},
+        "generated_sigma_rules": "title: x",
+        "siem_queries": {"splunk": {"query": "q"}},
+        "sigma_matches": [],
+        "atomic_tests": [{"name": "t"}],
+        "mitre_mapping": {"techniques": []},
+        "sigma_match": {"by_rule": [], "by_technique": {"T1059": []}},
+        "hunting_queries": {"splunk": {"query": "h"}},
+        "ioc_sigma_rules": [{"title": "r", "rule_yaml": "title: r"}],
+        "errors": {"atomic_tests": "cut off"},
+    }
+    ReportRepository.create(report)
+    got = ReportRepository.get_by_id("rt-1")
+    for key in ("sigma_match", "hunting_queries", "ioc_sigma_rules", "errors", "atomic_tests"):
+        assert got[key] == report[key], key
+    assert "yara_rules" not in got
+
+
+def test_older_report_without_new_parts():
+    ReportRepository.create({"id": "rt-2", "url": "u", "threat_summary": "s"})
+    got = ReportRepository.get_by_id("rt-2")
+    assert got["sigma_match"] is None
+    assert got["hunting_queries"] == {} and got["ioc_sigma_rules"] == [] and got["errors"] == {}

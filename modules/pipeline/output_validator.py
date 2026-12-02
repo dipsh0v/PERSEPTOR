@@ -66,7 +66,7 @@ class OutputValidator:
         Also detects path-context \\t \\n \\r \\b \\f (e.g. windows\\temp) and
         doubles them so they don't become JSON control chars.
         """
-        valid_simple = set('"\\\/bfnrt')
+        valid_simple = set('"\\/bfnrt')
         path_ambiguous = set('bnfrt')
         hex_chars = set('0123456789abcdefABCDEF')
 

@@ -8,6 +8,22 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Any
 
 
+class ModelOutputError(Exception):
+    """The model answered, but not with something usable (cut off, refused, empty, unparseable)."""
+
+    def __init__(self, reason: str, message: str, provider: str = "", model: str = "", response=None):
+        super().__init__(message)
+        self.reason = reason  # "max_tokens" | "refusal" | "empty" | "invalid_json"
+        self.provider = provider
+        self.model = model
+        self.response = response  # the AIResponse, so its token usage can still be recorded
+
+
+# How hard the model should think. Providers map this to their own setting and ignore it
+# for models without one. Extraction and formatting need little; writing rules needs more.
+EFFORTS = ("low", "medium", "high")
+
+
 @dataclass
 class Message:
     """Universal message format across all providers."""

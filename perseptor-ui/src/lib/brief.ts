@@ -12,7 +12,29 @@ export type Report = AnalysisResult & {
   provider?: string;
   model?: string;
   sigma_match?: SigmaMatchResult;
+  /** Steps that produced nothing, with the reason (e.g. the model hit its output limit). */
+  errors?: Record<string, string>;
 };
+
+const STEP_LABEL: Record<string, string> = {
+  summary: 'Summary',
+  iocs: 'Indicator and technique extraction',
+  sigma: 'Sigma drafting',
+  mitre: 'ATT&CK mapping',
+  ioc_rules: 'Indicator rules',
+  sigma_match: 'SigmaHQ comparison',
+  siem: 'SIEM translation',
+  hunting: 'Hunting queries',
+  atomic_tests: 'Lab tests',
+};
+
+/** Failed steps in pipeline order, labelled for people. */
+export function failuresOf(report: Report): Array<{ step: string; label: string; reason: string }> {
+  const errors = report.errors || {};
+  return Object.keys(STEP_LABEL)
+    .filter((k) => errors[k])
+    .map((k) => ({ step: k, label: STEP_LABEL[k], reason: errors[k] }));
+}
 
 // ─── SigmaHQ match (from the backend's sigma_matcher) ───────────────────
 

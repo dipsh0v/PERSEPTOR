@@ -1,0 +1,48 @@
+[project]
+name = "perseptor"
+version = "3.0.0"
+description = "Turn threat reports into Sigma rules, SIEM queries and test cases, and compare them with SigmaHQ."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.13"
+dependencies = [
+    # Web
+    "flask>=3.1",
+    "flask-cors>=6.0",
+    # Fetching reports
+    "requests>=2.32",
+    "beautifulsoup4>=4.12",
+    "playwright>=1.48",
+    "pypdf>=5.0",
+    "pillow>=11.0",
+    # Model providers
+    "openai>=2.0",
+    "anthropic>=0.60",
+    "google-genai>=1.30",
+    # Sigma, config, sessions
+    "pyyaml>=6.0",
+    "python-dotenv>=1.0",
+    "cryptography>=44.0",
+]
+
+[project.optional-dependencies]
+# Text inside report images. Pulls in PyTorch (~1 GB).
+ocr = ["easyocr>=1.7"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.14",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 140
+target-version = "py313"
+extend-exclude = ["Global_Sigma_Rules", "perseptor-ui"]
+
+[tool.ruff.lint]
+# Pyflakes (undefined names, unused imports) and the bug-prone checks; style is not enforced.
+select = ["F", "B006", "B008", "E9"]
