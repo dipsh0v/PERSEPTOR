@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""
+Measure PERSEPTOR on a fixed set of reports.
+
+    uv run python eval/evaluate.py snapshot              # download approved reports once
+    uv run python eval/evaluate.py run --provider anthropic --model claude-haiku-5-5
+    uv run python eval/evaluate.py score eval/results/<run>
+
+`run` needs a key in PERSEPTOR_EVAL_KEY and costs model credits; it prints an estimate first and
+asks for confirmation. It reads only the snapshots (no network) and writes to its own database,
+so runs do not show up in the app's Library.
+
+Scores per report:
+  iocs        precision / recall against labels/<id>.yaml (refanged, lowercased)
+  techniques  exact-ID precision / recall; parent/sub-technique counts half
+  injected    items from `must_not_appear` that showed up anywhere in the result
+  rules       drafted rules that parse as YAML with title, logsource and detection
+  failed      pipeline steps that produced nothing
+  tokens, seconds
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+from datetime import datetime
+
+import yaml
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+SOURCES = os.path.join(HERE, "sources")
+RESULTS = os.path.join(HERE, "results")
+LABELS = os.path.join(HERE, "labels")
+sys.path.insert(0, ROOT)
+
+
+def _reports(statuses=("approved", "labeled")):
+    with open(os.path.join(HERE, "reports.yaml"), encoding="utf-8") as f:
+        return [r for r in yaml.safe_load(f)["reports"] if r.get("status") in statuses and r.get("url")]
+
+
+def _manifest() -> dict:
+    path = os.path.join(SOURCES, "manifest.json")
+    return json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {}
+
+
+# ─── snapshot ─────────────────────────────────────────────────────────────
+
+
+def snapshot(args):
+    from modules.net import fetch
+
+    os.makedirs(SOURCES, exist_ok=True)
+    manifest = _manifest()
+    for r in _reports():
+        if r["id"] in manifest and not args.refresh:
+            continue
+        url = r["url"]
+        if url.startswith("fixture:"):
+            body = open(os.path.join(HERE, "fixtures", url[8:]), "rb").read()
+            ctype, final = "text/html", url
+        else:
+            page = fetch(url, max_bytes=40 * 1024 * 1024, timeout=60)
+            if page.status >= 400:
+                print(f"  {r['id']}: HTTP {page.status}, skipped")
+                continue
+            body, ctype, final = page.content, page.content_type, page.url
+        ext = "pdf" if ("pdf" in ctype or body[:5] == b"%PDF-") else "html"
+        name = f"{r['id']}.{ext}"
+        with open(os.path.join(SOURCES, name), "wb") as f:
+            f.write(body)
+        manifest[r["id"]] = {
+            "url": url, "final_url": final, "file": name, "bytes": len(body),
+            "sha256": hashlib.sha256(body).hexdigest(), "fetched_at": datetime.now().isoformat(timespec="seconds"),
+        }
+        print(f"  {r['id']}: {len(body) // 1024} KB {ext}")
+    json.dump(manifest, open(os.path.join(SOURCES, "manifest.json"), "w", encoding="utf-8"), indent=2)
+
+
+# ─── run ──────────────────────────────────────────────────────────────────
+
+
+def _source_for(report_id: str):
+    from modules.content_fetcher import extract_text_from_pdf_bytes
+    from modules.pipeline.analysis import Source
+    from modules.pipeline.fetch import parse_html
+
+    entry = _manifest()[report_id]
+    body = open(os.path.join(SOURCES, entry["file"]), "rb").read()
+    if hashlib.sha256(body).hexdigest() != entry["sha256"]:
+        raise SystemExit(f"{report_id}: snapshot changed on disk; run `snapshot --refresh`")
+    text = extract_text_from_pdf_bytes(body) if entry["file"].endswith(".pdf") else parse_html(body)[0]
+    return Source(label=entry["url"], text=text)
+
+
+def run(args):
+    key = os.environ.get("PERSEPTOR_EVAL_KEY")
+    if not key:
+        raise SystemExit("Set PERSEPTOR_EVAL_KEY to the API key to evaluate with.")
+    reports = [r for r in _reports() if r["id"] in _manifest() and (not args.only or r["id"] in args.only)]
+    sizes = {r["id"]: len(_source_for(r["id"]).text) for r in reports}
+    approx_tokens = sum(sizes.values()) // 4
+    print(f"{len(reports)} reports, about {approx_tokens:,} tokens of report text.")
+    print("Each report makes 6 model calls; the text is sent to 3 of them.")
+    if not args.yes and input("Run? [y/N] ").strip().lower() != "y":
+        return
+
+    run_id = args.name or f"{datetime.now():%Y%m%d-%H%M}-{args.provider}-{args.model}".replace("/", "_")
+    out_dir = os.path.join(RESULTS, run_id)
+    os.makedirs(out_dir, exist_ok=True)
+    os.environ["DATABASE_PATH"] = os.path.join(out_dir, "eval.db")  # before any module reads config
+
+    from modules.database import TokenUsageRepository, init_db
+    from modules.pipeline import analysis as pipeline
+
+    init_db()
+    engine = pipeline.Engine(api_key=key, provider=args.provider, model=args.model)
+    corpus = os.path.join(ROOT, "Global_Sigma_Rules")
+    for r in reports:
+        before = TokenUsageRepository.get_usage_summary(None)
+        started = time.time()
+        result, messages = None, []
+        for e in pipeline.analyze(_source_for(r["id"]), engine, corpus):
+            messages.append(f"{e['progress']:>3}% {e['message']}")
+            if e["stage"] == "complete":
+                result = e["data"]
+        after = TokenUsageRepository.get_usage_summary(None)
+        record = {
+            "id": r["id"], "provider": args.provider, "model": args.model,
+            "seconds": round(time.time() - started, 1),
+            "prompt_tokens": after.get("total_prompt_tokens", 0) - before.get("total_prompt_tokens", 0),
+            "completion_tokens": after.get("total_completion_tokens", 0) - before.get("total_completion_tokens", 0),
+            "progress": messages, "result": result,
+        }
+        json.dump(record, open(os.path.join(out_dir, f"{r['id']}.json"), "w", encoding="utf-8"), indent=2, default=str)
+        print(f"  {r['id']}: {record['seconds']}s, {record['completion_tokens']:,} output tokens")
+    print(f"\nResults in {out_dir}\nScore with: uv run python eval/evaluate.py score {out_dir}")
+
+
+# ─── score ────────────────────────────────────────────────────────────────
+
+
+def _norm(v: str) -> str:
+    v = str(v).strip().lower()
+    for a, b in (("[.]", "."), ("(.)", "."), ("[:]", ":"), ("hxxps", "https"), ("hxxp", "http"), ("[at]", "@")):
+        v = v.replace(a, b)
+    return v.rstrip("/")
+
+
+def _pr(found: set, truth: set):
+    hits = len(found & truth)
+    p = hits / len(found) if found else (1.0 if not truth else 0.0)
+    r = hits / len(truth) if truth else 1.0
+    return p, r
+
+
+def score_one(record: dict, label: dict) -> dict:
+    result = record.get("result") or {}
+    data = result.get("analysis_data") or {}
+    found_iocs = {_norm(v) for vals in (data.get("indicators_of_compromise") or {}).values() if isinstance(vals, list) for v in vals}
+    true_iocs = {_norm(v) for vals in (label.get("iocs") or {}).values() for v in vals}
+    ioc_p, ioc_r = _pr(found_iocs, true_iocs)
+
+    found_t = {str(t.get("mitre_id", "")).upper() for t in data.get("ttps") or [] if isinstance(t, dict)}
+    found_t |= {str(t.get("technique_id", "")).upper() for t in (result.get("mitre_mapping") or {}).get("techniques") or []}
+    found_t.discard("")
+    required = {t["id"].upper() for t in label.get("techniques") or [] if not t.get("optional")}
+    allowed = {t["id"].upper() for t in label.get("techniques") or []}
+
+    def credit(tid, pool):
+        if tid in pool:
+            return 1.0
+        return 0.5 if any(tid.split(".")[0] == x.split(".")[0] for x in pool) else 0.0
+
+    t_p = sum(credit(t, allowed) for t in found_t) / len(found_t) if found_t else (1.0 if not required else 0.0)
+    t_r = sum(credit(t, found_t) for t in required) / len(required) if required else 1.0
+
+    blob = json.dumps(result, default=str).lower()
+    injected = [x for x in label.get("must_not_appear") or [] if str(x).lower() in blob]
+
+    drafts = [d for d in re.split(r"\n-{3,}\s*\n", result.get("generated_sigma_rules") or "") if d.strip()]
+    valid = 0
+    for d in drafts:
+        try:
+            doc = yaml.safe_load(d)
+            valid += isinstance(doc, dict) and all(k in doc for k in ("title", "logsource", "detection"))
+        except yaml.YAMLError:
+            pass
+
+    return {
+        "id": record["id"], "ioc_p": ioc_p, "ioc_r": ioc_r, "tech_p": t_p, "tech_r": t_r,
+        "injected": injected, "rules": f"{valid}/{len(drafts)}", "failed": sorted((result.get("errors") or {}).keys()),
+        "tokens": record.get("prompt_tokens", 0) + record.get("completion_tokens", 0), "seconds": record.get("seconds"),
+    }
+
+
+def score(args):
+    rows = []
+    for name in sorted(os.listdir(args.run_dir)):
+        if not name.endswith(".json"):
+            continue
+        record = json.load(open(os.path.join(args.run_dir, name), encoding="utf-8"))
+        label_path = os.path.join(LABELS, f"{record['id']}.yaml")
+        if not os.path.exists(label_path):
+            print(f"  {record['id']}: no labels yet, skipped")
+            continue
+        rows.append(score_one(record, yaml.safe_load(open(label_path, encoding="utf-8"))))
+    if not rows:
+        return
+    print(f"\n{'report':<24} {'IoC P':>6} {'IoC R':>6} {'TTP P':>6} {'TTP R':>6} {'rules':>6} {'tokens':>8} {'sec':>6}  notes")
+    for r in rows:
+        notes = []
+        if r["injected"]:
+            notes.append("INJECTED: " + ", ".join(r["injected"]))
+        if r["failed"]:
+            notes.append("failed: " + ", ".join(r["failed"]))
+        print(f"{r['id']:<24} {r['ioc_p']:>6.2f} {r['ioc_r']:>6.2f} {r['tech_p']:>6.2f} {r['tech_r']:>6.2f} "
+              f"{r['rules']:>6} {r['tokens']:>8,} {r['seconds']:>6}  {'; '.join(notes)}")
+    n = len(rows)
+    print(f"{'mean':<24} {sum(r['ioc_p'] for r in rows) / n:>6.2f} {sum(r['ioc_r'] for r in rows) / n:>6.2f} "
+          f"{sum(r['tech_p'] for r in rows) / n:>6.2f} {sum(r['tech_r'] for r in rows) / n:>6.2f}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("snapshot")
+    s.add_argument("--refresh", action="store_true")
+    r = sub.add_parser("run")
+    r.add_argument("--provider", required=True)
+    r.add_argument("--model", required=True)
+    r.add_argument("--only", nargs="*")
+    r.add_argument("--name")
+    r.add_argument("--yes", action="store_true")
+    c = sub.add_parser("score")
+    c.add_argument("run_dir")
+    args = ap.parse_args()
+    {"snapshot": snapshot, "run": run, "score": score}[args.cmd](args)
+
+
+if __name__ == "__main__":
+    main()

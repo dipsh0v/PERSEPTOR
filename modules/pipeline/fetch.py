@@ -112,6 +112,19 @@ def reconstruct_hashes(text: str) -> str:
     return "\n".join(out)
 
 
+def extract_text(soup: BeautifulSoup) -> str:
+    """Article text of a parsed page: main content, then its tables, with split hashes rejoined."""
+    for tag in soup(["script", "style", "nav", "footer", "header", "noscript", "aside"]):
+        tag.decompose()
+    return reconstruct_hashes(_main_text(soup) + _tables(soup))
+
+
+def parse_html(content: bytes) -> Tuple[str, BeautifulSoup]:
+    """(text, soup) from raw HTML, the same way a fetched page is read."""
+    soup = BeautifulSoup(content, "html.parser")
+    return extract_text(soup), soup
+
+
 def fetch_article(url: str) -> Tuple[str, BeautifulSoup, bool]:
     """
     Fetch a report page. Returns (text, soup, used_playwright).
@@ -126,12 +139,7 @@ def fetch_article(url: str) -> Tuple[str, BeautifulSoup, bool]:
         logger.warning(f"HTTP fetch failed for {url}: {e} — will try Playwright")
         soup, http_failed = BeautifulSoup("", "html.parser"), True
 
-    text = ""
-    if not http_failed:
-        for tag in soup(["script", "style", "nav", "footer", "header", "noscript", "aside"]):
-            tag.decompose()
-        text = _main_text(soup) + _tables(soup)
-    text = reconstruct_hashes(text)
+    text = "" if http_failed else extract_text(soup)
 
     if http_failed or len(text) < 200:
         reason = "HTTP failed" if http_failed else f"only {len(text)} chars"

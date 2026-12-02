@@ -391,6 +391,7 @@ def _save(source: Source, engine: Engine, result: dict) -> Optional[str]:
             "timestamp": datetime.now().isoformat(),
             "provider": engine.provider,
             "model": engine.model,
+            "source_text": source.combined,
             **result,
         })
         logger.info(f"Saved report {report_id} ({source.label})")

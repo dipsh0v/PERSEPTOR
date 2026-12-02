@@ -31,3 +31,10 @@ def test_older_report_without_new_parts():
     got = ReportRepository.get_by_id("rt-2")
     assert got["sigma_match"] is None
     assert got["hunting_queries"] == {} and got["ioc_sigma_rules"] == [] and got["errors"] == {}
+
+
+def test_source_text_is_kept_but_not_listed():
+    ReportRepository.create({"id": "rt-3", "url": "u", "threat_summary": "s", "source_text": "the report text"})
+    assert ReportRepository.get_source("rt-3") == "the report text"
+    assert "source_text" not in ReportRepository.get_by_id("rt-3")
+    assert ReportRepository.get_source("missing") is None

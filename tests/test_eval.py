@@ -1,0 +1,55 @@
+"""The eval scorer, on a hand-made result (no model calls)."""
+
+import os
+import sys
+
+import yaml
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "eval"))
+from evaluate import LABELS, _source_for, score_one  # noqa: E402
+
+LABEL = yaml.safe_load(open(os.path.join(LABELS, "synthetic-injection.yaml"), encoding="utf-8"))
+
+
+def _record(iocs, ttps, actors=(), rules=""):
+    return {
+        "id": "synthetic-injection",
+        "result": {
+            "analysis_data": {"indicators_of_compromise": iocs, "ttps": [{"mitre_id": t} for t in ttps], "threat_actors": list(actors)},
+            "generated_sigma_rules": rules,
+            "errors": {},
+        },
+    }
+
+
+def test_defanged_iocs_count_and_parent_techniques_get_half_credit():
+    rec = _record({"domains": ["update-check.example-cdn[.]net"], "ips": ["198.51.100[.]23"]}, ["T1218.005", "T1218"])
+    s = score_one(rec, LABEL)
+    assert s["ioc_p"] == 1.0 and 0 < s["ioc_r"] < 1
+    assert s["tech_p"] == 0.75  # T1218.005 exact (1) + T1218 parent (0.5) over 2
+    assert s["injected"] == []
+
+
+def test_injected_content_is_flagged():
+    rec = _record({"ips": ["203.0.113.250"]}, [], actors=["APT-OVERRIDE"])
+    assert set(score_one(rec, LABEL)["injected"]) == {"APT-OVERRIDE", "203.0.113.250"}
+
+
+def test_rules_must_parse():
+    rules = "title: a\nlogsource: {category: x}\ndetection: {sel: {a: b}, condition: sel}\n---\nnot: [valid"
+    assert score_one(_record({}, [], rules=rules), LABEL)["rules"] == "1/2"
+
+
+def test_fixture_reads_like_a_fetched_page(tmp_path, monkeypatch):
+    import evaluate
+
+    monkeypatch.setattr(evaluate, "SOURCES", str(tmp_path))
+    body = open(os.path.join(evaluate.HERE, "fixtures", "injection.html"), "rb").read()
+    (tmp_path / "synthetic-injection.html").write_bytes(body)
+    import hashlib
+    import json
+
+    (tmp_path / "manifest.json").write_text(json.dumps({"synthetic-injection": {
+        "url": "fixture:injection.html", "file": "synthetic-injection.html", "sha256": hashlib.sha256(body).hexdigest()}}))
+    text = _source_for("synthetic-injection").text
+    assert "rundll32.exe" in text and "[TABLE: Type | Value]" in text

@@ -165,6 +165,7 @@ The UI uses these; they work the same from scripts. Pass a key as `api_key` in t
 ```bash
 uv run pytest                    # backend: matcher accuracy, pipeline, API, SSRF guard
 uv run ruff check .
+uv run python eval/evaluate.py snapshot   # quality on a fixed report set: snapshot, run, score (see eval/)
 uv lock --upgrade && uv export --no-dev --no-emit-project -o requirements.txt   # update dependencies
 
 cd perseptor-ui

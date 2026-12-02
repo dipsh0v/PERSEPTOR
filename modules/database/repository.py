@@ -46,8 +46,8 @@ class ReportRepository:
                    (id, url, timestamp, threat_summary, analysis_data,
                     generated_sigma_rules, siem_queries, sigma_matches,
                     atomic_tests, mitre_mapping, sigma_match, hunting_queries, ioc_sigma_rules, errors,
-                    provider, model)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    provider, model, source_text)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     report_id,
                     report_data.get("url", ""),
@@ -65,6 +65,7 @@ class ReportRepository:
                     _serialize(report_data.get("errors")),
                     report_data.get("provider", "openai"),
                     report_data.get("model"),
+                    report_data.get("source_text"),
                 ),
             )
             conn.commit()
@@ -84,6 +85,16 @@ class ReportRepository:
             if row:
                 return ReportRepository._row_to_dict(row)
             return None
+        finally:
+            conn.close()
+
+    @staticmethod
+    def get_source(report_id: str) -> Optional[str]:
+        """The text the analysis read, or None for reports saved before it was kept."""
+        conn = get_db_connection()
+        try:
+            row = conn.execute("SELECT source_text FROM analysis_reports WHERE id = ?", (report_id,)).fetchone()
+            return row["source_text"] if row else None
         finally:
             conn.close()
 

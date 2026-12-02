@@ -22,6 +22,14 @@ def pytest_configure(config):
     sys.path.insert(0, os.path.join(ROOT, "api"))
 
 
+@pytest.fixture(scope="session", autouse=True)
+def database():
+    """Create the schema in the throwaway database, whichever test runs first."""
+    from modules.database import init_db
+
+    init_db()
+
+
 @pytest.fixture(scope="session")
 def corpus():
     from modules import sigma_matcher

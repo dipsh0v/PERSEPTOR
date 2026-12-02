@@ -35,6 +35,8 @@ def get_db_connection() -> sqlite3.Connection:
 
 # Result parts stored as JSON, beyond the original columns.
 REPORT_JSON_COLUMNS = ("atomic_tests", "mitre_mapping", "sigma_match", "hunting_queries", "ioc_sigma_rules", "errors")
+# The text the analysis read (article, tables, OCR), kept so a report can be re-run or evaluated.
+REPORT_TEXT_COLUMNS = ("source_text",)
 
 
 def init_db():
@@ -72,7 +74,7 @@ def init_db():
 
         # Columns added after the first schema. Older databases get them here.
         existing = {r[1] for r in cursor.execute("PRAGMA table_info(analysis_reports)")}
-        for column in REPORT_JSON_COLUMNS:
+        for column in REPORT_JSON_COLUMNS + REPORT_TEXT_COLUMNS:
             if column not in existing:
                 cursor.execute(f"ALTER TABLE analysis_reports ADD COLUMN {column} TEXT")
         if "yara_rules" in existing:  # YARA was removed from the product

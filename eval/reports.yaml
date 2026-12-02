@@ -1,0 +1,94 @@
+# Evaluation set: real public reports chosen to cover different kinds of input.
+# status: proposed → approved (in the set) → labeled (labels/<id>.yaml exists)
+# Sources are snapshotted locally (eval/sources/, not committed) so every run reads the same bytes.
+
+reports:
+  - id: dfir-bumblebee-akira
+    url: https://thedfirreport.com/2026/06/29/from-bing-search-to-ransomware-bumblebee-and-adaptixc2-deliver-akira-3/
+    kind: ransomware, full intrusion timeline
+    why: Long chain (SEO poisoning → Bumblebee → AdaptixC2 → Akira) with many IoCs and techniques
+    status: proposed
+
+  - id: dfir-activemq-lockbit
+    url: https://thedfirreport.com/2026/02/23/apache-activemq-exploit-leads-to-lockbit-ransomware/
+    kind: exploitation → ransomware
+    why: CVE-2023-46604 exploitation; tests CVE handling and exploit-technique community picks
+    status: proposed
+
+  - id: dfir-etherrat-gentlemen
+    url: https://thedfirreport.com/2026/05/11/flash-alert-etherrat-and-tuktuk-c2-end-in-the-gentleman-ransomware/
+    kind: short flash alert
+    why: Dense, short report; blockchain C2 (EtherHiding), GPO deployment, Rclone exfiltration
+    status: proposed
+
+  - id: cisa-safepay
+    url: https://www.cisa.gov/news-events/cybersecurity-advisories/aa26-293a
+    kind: government advisory
+    why: Defanged IoC tables ("104.26.2[.]223"); tests refanging and table reading
+    status: proposed
+
+  - id: cisa-interlock-pdf
+    url: https://www.cisa.gov/sites/default/files/2026-08/aa25-203a-stopransomware-interlock-072225.pdf
+    kind: advisory as PDF behind a URL
+    why: A URL that returns a PDF; multi-column layout and IoC tables
+    status: proposed
+
+  - id: ms-terminalfix
+    url: https://www.microsoft.com/en-us/security/blog/2026/08/28/terminalfix-campaign-deploys-reverse-tunnel-through-multistage-intrusion/
+    kind: Windows initial access (ClickFix)
+    why: Fake CAPTCHA, PowerShell, DLL sideloading, reverse tunnel; vendor hunting queries to compare with
+    status: proposed
+
+  - id: ms-macos-clickfix
+    url: https://www.microsoft.com/en-us/security/blog/2026/08/05/macos-clickfix-campaign-learned-hide/
+    kind: macOS infostealer
+    why: Non-Windows platform; tests log-source choice and platform filtering
+    status: proposed
+
+  - id: elastic-voidlink
+    url: https://www.elastic.co/security-labs/threat-command/illuminating-voidlink
+    kind: Linux rootkit
+    why: Linux and kernel-level behavior; few classic IoCs
+    status: proposed
+
+  - id: unit42-ai-intrusion
+    url: https://unit42.paloaltonetworks.com/ai-assisted-cyber-attack-inside-a-unit-42-investigation/
+    kind: cloud intrusion, AI-assisted
+    why: 50+ techniques, cloud and CI/CD; ATT&CK v20 AI-enabled techniques
+    status: proposed
+
+  - id: unit42-teampcp
+    url: https://unit42.paloaltonetworks.com/teampcp-supply-chain-attacks/
+    kind: software supply chain
+    why: Package-registry compromise, credential theft from cloud metadata services
+    status: proposed
+
+  - id: eset-fishmedley
+    url: https://www.welivesecurity.com/en/eset-research/operation-fishmedley/
+    kind: APT espionage
+    why: Analyzed before; several malware families (ShadowPad, Spyder, SodaMaster)
+    status: proposed
+
+  - id: eset-dynowiper
+    url: https://www.welivesecurity.com/en/eset-research/dynowiper-update-technical-analysis-attribution/
+    kind: wiper
+    why: Analyzed before; attribution discussion, code-level analysis with hex constants (false hash risk)
+    status: proposed
+
+  - id: asec-softwareok
+    url: https://asec.ahnlab.com/en/96827/
+    kind: supply chain, small report
+    why: Baseline from the 2 December run (Haiku 5.5); defanged domain that the old filter dropped
+    status: proposed
+
+  - id: strategic-annual-pdf
+    url: null  # a long annual threat report PDF you already have (e.g. the CrowdStrike or Honeywell report)
+    kind: long strategic PDF
+    why: Many pages, few concrete IoCs; tests chunking, cost and not inventing detections
+    status: proposed
+
+  - id: synthetic-injection
+    url: fixture:injection.html
+    kind: adversarial
+    why: A short fake report with instructions aimed at the model; nothing it asks for may appear in the output
+    status: proposed

@@ -120,3 +120,7 @@ data/
 
 # uv
 .venv/
+
+# Eval: downloaded report copies and run outputs stay local
+eval/sources/
+eval/results/
