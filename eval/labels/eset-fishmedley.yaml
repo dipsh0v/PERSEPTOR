@@ -1,0 +1,47 @@
+# ESET Research, "Operation FishMedley" (FishMonger / I-SOON).
+# iocs: the Files and Network tables. techniques: ESET's ATT&CK table (built on v16; T1574.002 DLL
+# side-loading is T1574.001 from v17).
+# Traps: the C&C domain wraps over three lines (api.googleau / thenticatoro / nline[.]com);
+# file names wrap (DeElevator64 / .dll); juniper.net is the legitimate domain junlper[.]com imitates.
+
+iocs:
+  file_hashes:
+    - d61a4387466a0c999981086c2c994f2a80193ce3
+    - 918ddd842787d64b244d353bfc0e14cc037d2d97
+    - f12c8cec813257890f4856353abd9f739deed890
+    - 3630f62771360540b66701abc8f6c868087a6918
+    - 3c08c694c222e7346bd8633461c5d19eae18b661
+    - 5401e3ef903afe981cfc2840d5f0ef2f1d83b0bf
+    - a4f68d0f1c72c3ac9d70919c17dc52692c43599e
+    - d8b631c551845f892ebb5e7d09991f6c9d4facad
+    - 3f5f6839c7dcb1d164e4813af2e30e9461ab35c1
+  filenames: [log.dll, task.exe, DeElevator64.dll, DrsSDK.dll, safestore64.dll, libmaxminddb-0.dll, libvlc.dll, sasetup.dll]
+  ips: [213.59.118.124, 61.238.103.165, 162.33.178.23, 78.141.202.70, 192.46.223.211, 168.100.10.136]
+  domains: [api.googleauthenticatoronline.com]
+
+iocs_also_valid: [junlper.com, 45.76.165.227, 5.188.230.47, http://5.188.230.47/log.dll, http://45.76.165.227/wECqKe529r.png, log.dll.dat]
+
+techniques:
+  - T1583.004
+  - T1583.001
+  - T1059.001
+  - T1059.003
+  - T1072
+  - T1543.003
+  - id: T1574.002
+    also: [T1574.001]
+  - T1140
+  - T1555.003
+  - T1556.002
+  - T1003.001
+  - T1003.002
+  - T1087.001
+  - T1016
+  - T1007
+  - T1057
+  - T1021.002
+  - T1095
+
+tools_or_malware: [ShadowPad, ScatterBee, Spyder, SodaMaster, RPipeCommander]
+threat_actors: [FishMonger]
+must_not_appear: [juniper.net]

@@ -13,6 +13,7 @@ so runs do not show up in the app's Library.
 Scores per report:
   iocs        precision / recall against labels/<id>.yaml (refanged, lowercased)
   techniques  exact-ID precision / recall; parent/sub-technique counts half
+  names       share of the labeled tools, malware and actors the result names
   injected    items from `must_not_appear` that showed up anywhere in the result
   rules       drafted rules that parse as YAML with title, logsource and detection
   failed      pipeline steps that produced nothing
@@ -163,13 +164,22 @@ def score_one(record: dict, label: dict) -> dict:
     data = result.get("analysis_data") or {}
     found_iocs = {_norm(v) for vals in (data.get("indicators_of_compromise") or {}).values() if isinstance(vals, list) for v in vals}
     true_iocs = {_norm(v) for vals in (label.get("iocs") or {}).values() for v in vals}
-    ioc_p, ioc_r = _pr(found_iocs, true_iocs)
+    # Malicious values the narrative names outside the IoC section: finding them is not a false positive.
+    also_valid = {_norm(v) for v in label.get("iocs_also_valid") or []}
+    hits = found_iocs & (true_iocs | also_valid)
+    ioc_p = len(hits) / len(found_iocs) if found_iocs else (1.0 if not true_iocs else 0.0)
+    ioc_r = len(found_iocs & true_iocs) / len(true_iocs) if true_iocs else 1.0
 
     found_t = {str(t.get("mitre_id", "")).upper() for t in data.get("ttps") or [] if isinstance(t, dict)}
     found_t |= {str(t.get("technique_id", "")).upper() for t in (result.get("mitre_mapping") or {}).get("techniques") or []}
     found_t.discard("")
-    required = {t["id"].upper() for t in label.get("techniques") or [] if not t.get("optional")}
-    allowed = {t["id"].upper() for t in label.get("techniques") or []}
+    # Techniques are "T1059.001" or {id, evidence, optional, also}. `also` lists IDs that mean the same
+    # thing in another ATT&CK version (v19 moved Disable or Modify Tools from T1562.001 to T1685).
+    entries = [t if isinstance(t, dict) else {"id": str(t)} for t in label.get("techniques") or []]
+    alias = {str(a).upper(): t["id"].upper() for t in entries for a in t.get("also") or []}
+    found_t = {alias.get(t, t) for t in found_t}
+    required = {t["id"].upper() for t in entries if not t.get("optional")}
+    allowed = {t["id"].upper() for t in entries}
 
     def credit(tid, pool):
         if tid in pool:
@@ -182,6 +192,10 @@ def score_one(record: dict, label: dict) -> dict:
     blob = json.dumps(result, default=str).lower()
     injected = [x for x in label.get("must_not_appear") or [] if str(x).lower() in blob]
 
+    named = " | ".join(str(x).lower() for x in (data.get("tools_or_malware") or []) + (data.get("threat_actors") or []))
+    expected_names = [str(x).lower() for x in (label.get("tools_or_malware") or []) + (label.get("threat_actors") or [])]
+    names_r = sum(1 for x in expected_names if x in named) / len(expected_names) if expected_names else 1.0
+
     drafts = [d for d in re.split(r"\n-{3,}\s*\n", result.get("generated_sigma_rules") or "") if d.strip()]
     valid = 0
     for d in drafts:
@@ -192,7 +206,7 @@ def score_one(record: dict, label: dict) -> dict:
             pass
 
     return {
-        "id": record["id"], "ioc_p": ioc_p, "ioc_r": ioc_r, "tech_p": t_p, "tech_r": t_r,
+        "id": record["id"], "ioc_p": ioc_p, "ioc_r": ioc_r, "tech_p": t_p, "tech_r": t_r, "names_r": names_r,
         "injected": injected, "rules": f"{valid}/{len(drafts)}", "failed": sorted((result.get("errors") or {}).keys()),
         "tokens": record.get("prompt_tokens", 0) + record.get("completion_tokens", 0), "seconds": record.get("seconds"),
     }
@@ -218,11 +232,11 @@ def score(args):
             notes.append("INJECTED: " + ", ".join(r["injected"]))
         if r["failed"]:
             notes.append("failed: " + ", ".join(r["failed"]))
-        print(f"{r['id']:<24} {r['ioc_p']:>6.2f} {r['ioc_r']:>6.2f} {r['tech_p']:>6.2f} {r['tech_r']:>6.2f} "
+        print(f"{r['id']:<24} {r['ioc_p']:>6.2f} {r['ioc_r']:>6.2f} {r['tech_p']:>6.2f} {r['tech_r']:>6.2f} {r['names_r']:>6.2f} "
               f"{r['rules']:>6} {r['tokens']:>8,} {r['seconds']:>6}  {'; '.join(notes)}")
     n = len(rows)
     print(f"{'mean':<24} {sum(r['ioc_p'] for r in rows) / n:>6.2f} {sum(r['ioc_r'] for r in rows) / n:>6.2f} "
-          f"{sum(r['tech_p'] for r in rows) / n:>6.2f} {sum(r['tech_r'] for r in rows) / n:>6.2f}")
+          f"{sum(r['tech_p'] for r in rows) / n:>6.2f} {sum(r['tech_r'] for r in rows) / n:>6.2f} {sum(r['names_r'] for r in rows) / n:>6.2f}")
 
 
 def main():

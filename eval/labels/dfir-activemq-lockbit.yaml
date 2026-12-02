@@ -1,0 +1,78 @@
+# The DFIR Report, "Apache ActiveMQ Exploit Leads to LockBit Ransomware" (23 February 2026).
+# iocs: the report's Indicators section. The report's ATT&CK table is an image, so techniques are
+# labeled from the narrative, each with the sentence that supports it.
+
+iocs:
+  ips: [166.62.100.52]
+  filenames: [lb3_pass.exe, lb3.exe, netscan.exe, advanced_ip_scanner.exe, rdp.bat]
+  file_hashes:
+    - c8646cfb574ff2c6f183c3c3951bf6b2c6cf16ff8a5e949a118be27f15962fae
+    - 8ceee89550c521ba43f59d24ba53a22a3b69ead0fce118508d0a87a383d6a7b6
+    - 87bfb05057f215659cc801750118900145f8a22fa93ac4c6e1bfd81aa98b0a55
+    - 722fff8f38197d1449df500ae31a95bb34a6ddaba56834b13eaaff2b0f9f1c8b
+    - d9c888bde81f19f3dc4f050d184ffa6470f1a93a2b3b10b3cc2d246574f56841
+  cves: [CVE-2023-46604]
+
+iocs_also_valid: [166.62.100.62, uFSyLszKsuR.exe, "1148037084"]
+
+techniques:
+  - id: T1190
+    evidence: exploited CVE-2023-46604 on an internet-facing Apache ActiveMQ server
+  - id: T1105
+    evidence: downloaded and executed a Metasploit stager named uFSyLszKsuR.exe using certutil
+  - id: T1059.001
+    evidence: Example Obfuscated PowerShell command
+  - id: T1059.003
+    evidence: cmd.exe /c echo kesknq > \\.\pipe\kesknq
+  - id: T1543.003
+    evidence: the AnyDesk application created a service and configured it to AutoStart
+  - id: T1134.001
+    evidence: commonly associated with running the getsystem command in a Meterpreter shell to elevate privileges
+    optional: true
+  - id: T1055
+    evidence: rdp.bat, which was created by the injected Winlogon process
+  - id: T1219
+    evidence: the AnyDesk remote access tool was also dropped on the beachhead host and subsequently installed
+  - id: T1562.004
+    evidence: commands were executed via a CMD process to modify the host configuration, specifically to permit RDP through the firewall
+  - id: T1070.001
+    evidence: clearing out both System and Application event logs on the beachhead host
+  - id: T1070.004
+    evidence: The rdp.bat file was then removed by the threat actor
+    optional: true
+  - id: T1562.001
+    evidence: This LOLBIN was used to disable Windows Defender settings on the server
+  - id: T1003.001
+    evidence: Credentials were accessed on several hosts by dumping them from LSASS process memory
+  - id: T1046
+    evidence: launched the scanner to enumerate the local network
+  - id: T1069.002
+    evidence: the threat actor correctly queried the domain administrator group
+  - id: T1049
+    evidence: ran the command netstat, which displays active connections
+    optional: true
+  - id: T1569.002
+    evidence: The threat actor used Metasploit to execute remote services across several hosts
+  - id: T1021.001
+    evidence: the threat actor also used RDP for lateral movement
+  - id: T1021.002
+    evidence: a PsExec-style SMB spreader
+    optional: true
+  - id: T1027
+    evidence: Example Obfuscated PowerShell command ... Base64-decode the resulting string
+  - id: T1078
+    evidence: The credentials used belonged to a privileged service account
+  - id: T1486
+    evidence: These files were LockBit ransomware executables
+  - id: T1491.001
+    evidence: the ransomware also changed desktop backgrounds
+    optional: true
+  - id: T1571
+    evidence: C2 communication to 166.62.100[.]62 on port 2460
+    optional: true
+  - id: T1036
+    evidence: They dropped a file designed to appear as SoftPerfect Network Scanner
+    optional: true
+
+tools_or_malware: [Metasploit, AnyDesk, LockBit]
+threat_actors: []

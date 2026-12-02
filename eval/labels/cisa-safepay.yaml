@@ -1,0 +1,76 @@
+# CISA/FBI #StopRansomware: SafePay Ransomware (AA26-293A).
+# iocs: Tables 2–5 and the hostname list. techniques: Tables 6–16 plus the IDs cited in the narrative.
+# The advisory uses ATT&CK v19+ IDs: Disable or Modify Tools is T1685 (T1562.001 before v19).
+# Table 3 mixes malware with legitimate tools; only the files the advisory calls malicious or attacker
+# tooling are required, the legitimate ones are accepted but not required.
+
+iocs:
+  ips: [104.26.2.223, 140.82.114.4, 185.199.108.133, 77.37.49.40, 173.194.194.94, 167.235.225.149, 5.255.11.134, 88.119.167.239, 37.10.71.188]
+  filenames: [dcsync.exe, DYRasWtb.exe, locker.dll, Socks.exe, Socks_werfault.exe, b2.exe, 1.exe, soc.dll, sharefinder.ps1, SharpShares.exe, "1 - Copy.bat"]
+  file_hashes:
+    - 07353237350c35d6dc2c8f143b649cd07c71f62b
+    - b498a2683640c983bb069fa2ea9e67cef4a3797d
+    - bbfed53e3bb1f306f4da97d995cf4ae5b73ad081
+    - d711a5af5aed48a3b36b98f4fcf52809aebef7a2
+    - 921df888aaabcd828a3723f4c9f5fe8b8379c6b7067d16b2ea10152300417eae
+    - 6c1d36df94ebe367823e73ba33cfb4f40756a5e8ee1e30e8f0ae55d47e220a6a
+    - e79608cf1d6b51324c14bef8883054c1238ed5f080222cc464810e6e14adc346
+    - 327b8b61eb446cc4f710771e44484f62b804ae3d262b57a56575053e2df67917
+    - a0dc80a37eb7e2716c02a94adc8df9baedec192a77bde31669faed228d9ff526
+    - bbdd3620a67aedec4b9a68b2c9cc880b6631215e129816aea19902a6f4bc6f41
+  hostnames: [WIN-SBOE3CPNAL, WIN-3IUUOFVTQAR, WIN-DK18BI83M0S, WIN-I1HRRJHCEIV]
+  cves: [CVE-2024-40766, CVE-2020-3259, CVE-2023-20269, CVE-2023-27532, CVE-2024-40711]
+
+iocs_also_valid:
+  - netscan.exe
+  - nxc.exe
+  - libsmb2.dll
+  - domains.txt
+  - netscanNEW.zip
+  - wa_3rd_party_host_*.exe
+  - CCleaner.exe
+  - CCleaner64.exe
+  - AnyDesk.exe
+  - winrar.exe
+  - nltest.exe
+  - svchost.exe
+  - acro.exe
+  - portable.dat
+  - subs.txt
+  - scan.xml
+  - oui.txt
+  - ping.txt
+
+techniques:
+  - T1133
+  - T1190
+  - T1059.001
+  - T1059.003
+  - T1569.002
+  - T1059
+  - T1098
+  - T1136
+  - T1548.002
+  - T1134.001
+  - T1027.002
+  - T1070.004
+  - T1218
+  - id: T1685
+    also: [T1562.001]
+  - T1110
+  - T1021.001
+  - T1021.002
+  - T1021
+  - T1021.006
+  - T1560.001
+  - T1560.002
+  - T1048
+  - T1567
+  - T1486
+  - T1490
+  - id: T1550.002
+    evidence: Mimikatz ... save authentication credentials, such as Kerberos tickets
+    optional: true
+
+tools_or_malware: [SafePay, Mimikatz, PsExec, RClone, ScreenConnect, WinRAR, AnyDesk, NetExec]
+threat_actors: []

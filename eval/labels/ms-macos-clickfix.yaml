@@ -1,0 +1,55 @@
+# Microsoft Threat Intelligence, "From open lures to cloaked gates: How a macOS ClickFix campaign learned to hide" (5 August 2026).
+# iocs: the post's IOC table (17 front-end domains). The post has no ATT&CK list; techniques are labeled
+# from the infection chain. Behaviors that appear only in the hunting recommendations are optional.
+# Platform trap: this is macOS; Windows log sources (process_creation on Windows, Sysmon) are the wrong target.
+
+iocs:
+  domains:
+    - applefilevault.com
+    - apricotfilepoint.com
+    - bananafastfile.com
+    - cloudfilebridge.com
+    - filecedarwallet.online
+    - filecopperbasket.sbs
+    - filecrimsonsignal.online
+    - filemarblegarden.sbs
+    - fileoceanhammer.sbs
+    - filerubyfolder.sbs
+    - filevelvettractor.sbs
+    - lemonfilewave.com
+    - limefilescope.com
+    - mangocloudfile.com
+    - orangesmartfile.com
+    - syncdatavault.com
+    - cloudsendhub.com
+
+techniques:
+  - id: T1204.004
+    evidence: attackers persuade users to copy and run a command in Terminal
+  - id: T1059.004
+    evidence: curl piped to zsh
+  - id: T1105
+    evidence: the campaign retrieves and executes a remote script from a /curl/<id> URL
+  - id: T1027
+    evidence: offers a one-click Copy of an obfuscated curl one-liner
+  - id: T1497
+    evidence: the gate distinguish a normal macOS desktop browser session from framed, headless, mobile, sandboxed, or automated environments
+    optional: true
+  - id: T1583.001
+    evidence: more than 250 ClickFix front-end domains
+    optional: true
+  - id: T1553.001
+    evidence: can avoid parts of the normal macOS application trust path, including quarantine handling
+    optional: true
+  - id: T1059.002
+    evidence: Terminal or shell sessions that spawn curl, base64, gunzip, or osascript
+    optional: true
+  - id: T1555.001
+    evidence: unauthorized access to keychain items
+    optional: true
+  - id: T1041
+    evidence: archives of sensitive artifacts followed by HTTP POST exfiltration
+    optional: true
+
+tools_or_malware: [AMOS]
+threat_actors: []

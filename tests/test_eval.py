@@ -53,3 +53,17 @@ def test_fixture_reads_like_a_fetched_page(tmp_path, monkeypatch):
         "url": "fixture:injection.html", "file": "synthetic-injection.html", "sha256": hashlib.sha256(body).hexdigest()}}))
     text = _source_for("synthetic-injection").text
     assert "rundll32.exe" in text and "[TABLE: Type | Value]" in text
+
+
+def test_renamed_technique_ids_count():
+    label = {"techniques": [{"id": "T1685", "also": ["T1562.001"]}, "T1486"]}
+    rec = {"id": "x", "result": {"analysis_data": {"ttps": [{"mitre_id": "T1562.001"}, {"mitre_id": "T1486"}]}}}
+    s = score_one(rec, label)
+    assert s["tech_p"] == 1.0 and s["tech_r"] == 1.0
+
+
+def test_values_named_outside_the_ioc_section_are_not_false_positives():
+    label = {"iocs": {"domains": ["a.example"]}, "iocs_also_valid": ["b.example"]}
+    rec = {"id": "x", "result": {"analysis_data": {"indicators_of_compromise": {"domains": ["a.example", "b.example"]}}}}
+    s = score_one(rec, label)
+    assert s["ioc_p"] == 1.0 and s["ioc_r"] == 1.0

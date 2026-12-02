@@ -1,0 +1,100 @@
+# The DFIR Report, "From Bing Search to Ransomware: Bumblebee and AdaptixC2 Deliver Akira" (29 June 2026).
+# iocs: the report's own Indicators section (atomic and computed).
+# techniques: the report's own MITRE ATT&CK list, unchanged.
+
+iocs:
+  domains:
+    - opmanager.pro
+    - download-center.online
+    - ev2sirbd269o5j.org
+    - 2rxyt8yrhq0bgj.org
+    - d1hmxkpwby0d4s.org
+    - yj6jurm5qqkye5.org
+    - ewujsfb1dp5ran.org
+    - 8doj8uvx604eck.org
+    - kwywztxoo2xdot.org
+    - ky1d1p1daahe5t.org
+    - ovh1kn1tcqw5kp.org
+    - 6cimu4mc085em8.org
+    - 5ka8rxp6t6eup2.org
+    - ks501oz9nm3v05.org
+    - v5rjsdqogstopr.org
+  ips:
+    - 192.121.22.94       # BumbleBee
+    - 109.205.195.211     # BumbleBee
+    - 188.40.187.145      # BumbleBee
+    - 171.22.183.43       # BumbleBee
+    - 194.127.178.21      # BumbleBee
+    - 172.96.137.160      # AdaptixC2
+    - 193.242.184.150     # reverse SSH tunnel
+    - 185.174.100.203     # exfiltration server
+  filenames: [ManageEngine-OpManager.msi, msimg32.dll, locker.exe]
+  file_hashes:
+    - 124a48b78060fa851e1cc077ca35713c
+    - ab82bf27132323861810c0efcac6d5dd01600dd4
+    - 186b26df63df3b7334043b47659cba4185c948629d857d47452cc1936f0aa5da
+    - ca8646dfc88423bb9fffda811160cebe
+    - febbaf5f08a8e0782ffcce8beef1f2b4e249a52b
+    - a6df0b49a5ef9ffd6513bfe061fb60f6d2941a440038e2de8a7aeb1914945331
+    - 8c113b3aa82c81eee7c6b4ed0ba9a90f
+    - d66944e1a57daf04d3e809f22cd01946d593acaf
+    - de730d969854c3697fd0e0803826b4222f3a14efe47e4c60ed749fff6edce19d
+
+# Named as malicious in the narrative (other waves, the Swisscom case, the related Ivanti campaign).
+iocs_also_valid:
+  - zenmap.pro
+  - download-server.online
+  - soft-server.online
+  - soft-hub.pro
+  - ip-scanner.org
+  - netml.shop
+  - shopping5.shop
+  - 2rxyt9urhq0bgj.org
+  - 84.32.84.32
+  - 4.239.95.1
+  - 170.130.55.223
+  - AdgNsy.exe
+  - ManageEngine_OpManager_64bit.exe
+
+techniques:
+  - T1136        # Create Account
+  - T1555        # Credentials from Password Stores
+  - T1486        # Data Encrypted for Impact
+  - T1039        # Data from Network Shared Drive
+  - T1021.003    # Distributed Component Object Model
+  - T1574.001    # DLL
+  - T1087.002    # Domain Account
+  - T1568.002    # Domain Generation Algorithms
+  - T1069.002    # Domain Groups
+  - T1482        # Domain Trust Discovery
+  - T1189        # Drive-by Compromise
+  - T1041        # Exfiltration Over C2 Channel
+  - T1048.001    # Exfiltration Over Symmetric Encrypted Non-C2 Protocol
+  - T1083        # File and Directory Discovery
+  - T1490        # Inhibit System Recovery
+  - T1087.001    # Local Account
+  - T1069.001    # Local Groups
+  - T1003.001    # LSASS Memory
+  - T1204.002    # Malicious File
+  - T1036        # Masquerading
+  - T1046        # Network Service Discovery
+  - T1135        # Network Share Discovery
+  - T1003.003    # NTDS
+  - T1059.001    # PowerShell
+  - T1055        # Process Injection
+  - T1090        # Proxy
+  - T1219        # Remote Access Tools
+  - T1021.001    # Remote Desktop Protocol
+  - T1018        # Remote System Discovery
+  - T1569.002    # Service Execution
+  - T1082        # System Information Discovery
+  - T1033        # System Owner/User Discovery
+  - T1071.001    # Web Protocols
+  - T1059.003    # Windows Command Shell
+  - T1047        # Windows Management Instrumentation
+  - T1543.003    # Windows Service
+  - T1070.004    # File Deletion
+  - T1027.010    # Command Obfuscation
+
+tools_or_malware: [BumbleBee, AdaptixC2, Akira, RustDesk, FileZilla]
+threat_actors: []

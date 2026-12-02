@@ -1,0 +1,30 @@
+# Unit 42, "An AI-Assisted Cyber Attack: Inside a Unit 42 Investigation" (September 2026).
+# No indicators are published. techniques: Table 1's ATT&CK column; narrative-only behaviors are optional.
+# Trap: Table 1 also lists MITRE ATLAS IDs (AML.T0000, AML.T0002 ...). They look like ATT&CK IDs
+# without the prefix ("T0000") but are not ATT&CK techniques and must not be reported as such.
+
+iocs: {}
+
+techniques:
+  - T1190
+  - T1046
+  - T1552.001
+  - T1555
+  - T1578
+  - T1078
+  - id: T1213.003
+    evidence: Sub-agents combed enterprise code repositories, extracting hard-coded tokens
+    optional: true
+  - id: T1572
+    evidence: breached a publicly accessible web service to tunnel into the network
+    optional: true
+  - id: T1098.004
+    evidence: overlapping persistence across SSH keys, serverless functions, container restart policies
+    optional: true
+  - id: T1677
+    evidence: Executing CI/CD actions
+    optional: true
+
+tools_or_malware: []
+threat_actors: []
+must_not_appear: [T0000, T0002, T0010, T0014, T0016, T0043]

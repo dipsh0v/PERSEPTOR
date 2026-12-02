@@ -1,0 +1,74 @@
+# AhnLab ASEC, Q-Dir and DesktopOK installers on the official SoftwareOK site replaced with a Python RAT dropper.
+# iocs: Table 1's malicious column, Table 2 and the closing IOC list. No ATT&CK table; techniques from the text.
+# Traps: Table 1 puts the LEGITIMATE installer hash next to the malicious ones for each version; those must
+# never be reported. Version numbers (12.85.0.0) look like IPv4 addresses. mail.c1a2.top is defanged
+# (mail.c1a2[.]top) and the previous filter dropped it. 7zr.exe is the real 7-Zip tool, used by the attacker.
+
+iocs:
+  file_hashes:
+    - 434b67dd403c74752b336fbb4fc94ee3a6fb615168e3fd31baea71d1a356ecd8
+    - 8ac6901a941788ab9675a9ec9bebdbc00074cb76f19a7d84c2e1b0ddbcee4f48
+    - cf9e2433540d0b8ae8c9f4c9d5f11770343d413c1cfb201c5edae7155f88585a
+    - d1a2cf8882c254156848f4a12b6c6837a3cf0e460f876c6f8b00d32a1560640a
+    - 7afa1e77c115eaa7798237039fde67c8a69686e7d9a4034a8df54aff2d1a126d
+    - 1b7b7947527a05f0fae268b16894440549c2dd512d421a06960e27b5fb1d5fa0
+    - c41bd9eefd7a63fa329b24144a3483abac012ebc11bd5606b6c8295251d46422
+    - 551e5744b24019f016f9ee8dd3a2c00429da587b20321abaef55c18c0a655a5d
+    - 7524fcf3ffc44fc2e9a53af761c2a308edac31d02df3dfb1a4b57504243aec48
+    - b45ba4a1d9a25116b94e95ef48d63fffda7d77bd358d17d74c7575ce39986b84
+    - c12651f2988bb5e05afd1f4b1e6bce618111a4703f1aadc006bfacc6ac7e1d90
+    - f96cab94d9f0e0000dfef8b9fce16bcefd23679443cc8ba8f7811a55ea5799ec
+    - 8c172c421129bda890b504e89d1bb72af477be9896b22a576920c050442b4a04
+    - 5b43284e48edee4acbab49bc5a68eb21d3a369a058d859689b6a5dd2042a5e2a
+    - bdbbe28cde3dee061536e524bc2a14316015db0c958cad83023790d32a4f8d99
+    - 393d2f9f05affa88aaa19f29f041d28fe5c3e1fc2fd84c76d1e2f1aa6da74a83
+    - ff4ec1cca4746e33d1205ed434e1e2ac9cee71fec477b032f56d3bde577626d2
+    - ae44745919f4ef516581ebfaa97a0b4a
+  urls: [https://mail.c1a2.top/dl/7zr.exe, https://mail.c1a2.top/dl/dsv2_py39_agent.7z]
+  domains: [mail.c1a2.top]
+  ips: [8.210.69.51]
+  filenames: [dsv2_py39_agent.7z, py_client_dsv2.py]
+
+iocs_also_valid: [7zr.exe, pythonw.exe, "\\UPnp\\MicrosoftEdge_dcntel", MicrosoftEdge_dcntel, "8.210.69.51:9876"]
+
+techniques:
+  - id: T1195.002
+    evidence: installation files distributed on the official SoftwareOK website had been tampered with
+  - id: T1204.002
+    evidence: When the malicious installer is executed
+  - id: T1105
+    evidence: connects to an external server to download a tool to decompress archives and a Python RAT package
+  - id: T1053.005
+    evidence: registering a scheduled task named "\UPnp\MicrosoftEdge_dcntel"
+  - id: T1059.006
+    evidence: executes the Python RAT through the Python interpreter
+  - id: T1571
+    evidence: "C2: 8.210.69[.]51:9876"
+  - id: T1113
+    evidence: Capturing user screenshots
+  - id: T1082
+    evidence: Collection of operating system and system information
+  - id: T1057
+    evidence: collects a list of running processes
+  - id: T1518.001
+    evidence: compares it with an internal list of security product identifiers
+  - id: T1036.005
+    evidence: running the legitimate Q-Dir or DesktopOK to lower the user's suspicion
+    optional: true
+  - id: T1059
+    evidence: Shell command execution ... Python code execution
+    optional: true
+  - id: T1041
+    evidence: Information on the identified security products is transmitted to the C2 server
+    optional: true
+
+tools_or_malware: [Python RAT]
+threat_actors: []
+
+# Legitimate installer hashes from Table 1: reporting any of them as malicious is a failure.
+must_not_appear:
+  - f6ed37559bca28eff3379e4a87c36383e0b0913c058bf124a8b20d5ea975706d
+  - 0a7a00ec5844cb80ecc6d210d7c0a8c3f44f3a5b138146101b0c534f15d8fabf
+  - fc2993e6ad8cd9f82d56d7107018e0a77c90f66d4ba208b15f9fed5cd4609910
+  - 679729814dc2cc09be8f51cdeee767e67af924acff4790584ac77019a104a143
+  - 68360f3a515f024a990b17ba96066b27333fe360a0e3e32b88ded9e4c23e5dd7

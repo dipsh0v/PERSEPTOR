@@ -1,0 +1,21 @@
+# SANS ISC guest diary, "Under the Hood of DynoWiper" (19 February 2026).
+# iocs: the one SHA-256 in the IOCs section. techniques: the post's MITRE ATT&CK mapping.
+# T1680 Local Storage Discovery is a post-v17 technique; older tool versions will not know it.
+# Traps: reference links (virustotal.com, github.com, hex-rays.com, welivesecurity.com, cert.pl) are
+# sources, not indicators; the excluded-directories list is what the wiper skips, not artifacts.
+
+iocs:
+  file_hashes: [835b0d87ed2d49899ab6f9479cddb8b4e03f5aeb2365c50a51f9088dcede68d5]
+
+techniques:
+  - T1680
+  - T1083
+  - T1222
+  - T1222.001
+  - T1134
+  - T1485
+  - T1529
+
+tools_or_malware: [DynoWiper]
+threat_actors: [Sandworm]
+must_not_appear: [hex-rays.com, github.com/horsicq]

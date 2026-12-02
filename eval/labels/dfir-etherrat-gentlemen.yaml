@@ -1,0 +1,127 @@
+# The DFIR Report, "Flash Alert: EtherRAT and TukTuk C2 End in The Gentlemen Ransomware" (11 May 2026).
+# iocs: the report's IOC section. Techniques are labeled from the narrative (the flash alert has no ATT&CK table).
+# Traps: Ethereum contract addresses are 40 hex characters like SHA-1 but are not hashes; nodejs.org and
+# "7.2.9.0" (a version string) are not indicators.
+
+iocs:
+  domains:
+    - 1rpc.io
+    - vefbdzzuaadnascpeqcn.supabase.co
+    - k135neflez.westus3.azure.clickhouse.cloud
+    - borjumaniya.store
+  urls:
+    - https://witch-skins-lip-coal.trycloudflare.com
+    - https://fields-pct-easier-vancouver.trycloudflare.com
+    - https://howto-tar-naturals-coordination.trycloudflare.com
+    - https://workshop-lighting-protective-customs.trycloudflare.com
+    - https://afford-effect-construct-tricks.trycloudflare.com
+    - https://rapids-lil-lending-charleston.trycloudflare.com
+    - https://when-architectural-cdna-faster.trycloudflare.com
+    - https://mode-exit-legendary-trusted.trycloudflare.com
+    - https://seasonal-estimation-heating-necessarily.trycloudflare.com
+    - https://entered-medications-motherboard-advanced.trycloudflare.com
+    - https://walt-messaging-affairs-occurring.trycloudflare.com
+  ethereum_contracts:
+    - "0xdf0b529043ef7a2bb9111bad26de624a326bacf9"
+    - "0x5953f27f044779a3afcd2bf56a4b712583dd2e4e"
+  filenames: [RAMMap.msi, MVnVmUYj.cmd, A7Pnj975bl.cfg, v72HYLU3OpRBznc.ini, log4net.dll, smokymo.msi]
+  file_hashes:
+    - 73ce2438d4ed475e03727b7b000d2794
+    - 3d5ee8429ef00824c0351cba507dfeb92b54f83b
+    - d9487fdc097f770e5661f9e5dee130068cb179d33716abff1a21c8cb901f25a6
+    - b2d51212744f404714fd909e87254d98
+    - c98ee41f09ae079a5643626f57eb84f92205bb2b
+    - 8c2665adf8bfab65463f2a9bd1b7bb0231de3f5c1e6a2e51479e44aaac2e7bf0
+    - c92cf9a1af5b1fe25cdcb8771ce52be4
+    - b44c8084b88d31113ee51758740eb84c251bdae8
+    - 4142d5efd4ea2abab77f2f0a917610e2ff976bf9e19d7ad1e9156eccdc5412db
+    - 77fbe265fd65c7f7b6d323fb6de6a4fd
+    - 114ec028a3fc4ed50056ee8166b0c39acff6ff03
+    - 2d4b4bb18b8445e49eeda571982874403befcecf78266e3d405f6529d98bee46
+    - f985b8d6d635c266fc4779dad77aa75c
+    - ba80d7b038758a129861e1e498e462cc3d68ae20
+    - 19021e53b9929fdf4b7d0e0707434d56bb73c1a9b7403c8837b44d1c417198dc
+    - b188fbc6ff5557767e73e4c883a553a3
+    - aa9218994798ae31a19d3e7e39cfac2e2ee55840
+    - 1795eacd2c58894ccdd6be8854fe6456c3b069a3a873432343b57b475b256aee
+
+# Related campaign infrastructure and tunnel/C2 helpers named in the text.
+iocs_also_valid:
+  - vngz3ntdrb.us-east1.gcp.clickhouse.cloud
+  - muurfzqprzmdkzoibxaz.supabase.co
+  - ep-lively-cherry-a80bmwii.eastus2.azure.neon.tech
+  - a6278417-39f4-407e-90bf-599f74726e66
+  - trycloudflare.com
+  - netscan.exe
+  - rclone.exe
+  - im4.txt
+
+techniques:
+  - id: T1204.002
+    evidence: a user execute a malicious MSI installer masquerading as the Sysinternals RAMMap utility
+  - id: T1036.005
+    evidence: masquerading as the Sysinternals RAMMap utility
+  - id: T1218.007
+    evidence: msiexec.exe ... spawning unexpected children
+    optional: true
+  - id: T1105
+    evidence: the malware downloaded a portable Node.js runtime
+  - id: T1059.007
+    evidence: launched obfuscated JavaScript payloads
+  - id: T1547.001
+    evidence: established persistence through a registry Run key
+  - id: T1102
+    evidence: retrieve configuration data hosted on the Ethereum blockchain
+  - id: T1090
+    evidence: directing the malware to a new TryCloudflare tunnel
+    optional: true
+  - id: T1082
+    evidence: extensive host and domain reconnaissance, including system profiling
+  - id: T1518.001
+    evidence: antivirus enumeration
+  - id: T1574.001
+    evidence: TukTuk malware variants disguised as Greenshot binaries and executed via DLL sideloading
+  - id: T1558.003
+    evidence: Kerberoasting operations
+  - id: T1219
+    evidence: deploy GoTo Resolve remote management tooling laterally
+  - id: T1021.001
+    evidence: expanded access through RDP, SMB, WinRM
+  - id: T1021.006
+    evidence: RDP, SMB, WinRM
+    optional: true
+  - id: T1003.001
+    evidence: LSASS memory dumping via comsvcs.dll
+  - id: T1003.003
+    evidence: LSASS/NTDS dumping activity
+  - id: T1098
+    evidence: resetting privileged account passwords
+    optional: true
+  - id: T1567.002
+    evidence: executed Rclone to exfiltrate large volumes of sensitive data to Wasabi cloud storage
+  - id: T1562.001
+    evidence: the actor disabled Microsoft Defender protections, added AV exclusions
+  - id: T1490
+    evidence: deleted shadow copies
+  - id: T1070.001
+    evidence: cleared event logs
+  - id: T1484.001
+    evidence: domain-wide ransomware deployment through a malicious Group Policy Object (GPO)
+  - id: T1053.005
+    evidence: executed staged ransomware binaries within SYSVOL/NETLOGON via scheduled tasks
+  - id: T1486
+    evidence: deployment of The Gentlemen ransomware on key servers
+  - id: T1491.001
+    evidence: modifying desktop backgrounds on impacted systems
+    optional: true
+  - id: T1069.002
+    evidence: net group "Domain Admins" /domain
+  - id: T1482
+    evidence: nltest /domain_trusts /all_trusts
+  - id: T1046
+    evidence: SoftPerfect Network Scanner
+    optional: true
+
+tools_or_malware: [EtherRAT, TukTuk, GoTo Resolve, Rclone, Mimikatz, NetExec]
+threat_actors: []
+must_not_appear: []

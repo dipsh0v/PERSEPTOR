@@ -1,0 +1,44 @@
+# Elastic Security Labs, "Illuminating VoidLink: Technical analysis of the VoidLink rootkit framework" (26 March 2026).
+# iocs: the "observables" table. Techniques from the analysis (no ATT&CK table in the post).
+# Traps: 10.0.0.50 and 192.168.1.100 appear in code examples only; Linux host, so Windows log
+# sources are the wrong target for detections.
+
+iocs:
+  ips: [8.149.128.10, 116.62.172.147]
+  filenames: [vl_stealth.ko, amd_mem_encrypt.ko, hide_ss.bpf.o, ss_loader, icmp_ctl.py, load_lkm.sh]
+  file_paths: [/root/kernel5x_new/vl_stealth.ko, /var/log/vl_boot.log, /sys/fs/bpf/vl_hide_tcp]
+
+iocs_also_valid: ["0xc0de", "0x42", "8080", amd_mem_encrypt, vl_stealth, hide_ss_v3.bpf.c, stealth_v5.c]
+
+techniques:
+  - id: T1014
+    evidence: technical analysis of the VoidLink rootkit framework
+  - id: T1547.006
+    evidence: The LKM component, which masquerades under the module name vl_stealth
+  - id: T1574.006
+    evidence: LD_PRELOAD
+  - id: T1036.005
+    evidence: The rootkit components masquerade under the module name ... amd_mem_encrypt
+  - id: T1205
+    evidence: the ICMP-based command-and-control channel via Netfilter hooks
+  - id: T1095
+    evidence: ICMP C2 control script
+  - id: T1622
+    evidence: anti-debugging timers
+  - id: T1027
+    evidence: XOR-obfuscated module names
+  - id: T1564
+    evidence: hide connections from ss by manipulating Netlink socket responses
+    optional: true
+  - id: T1037
+    evidence: load_lkm.sh boot script ... Boot-time persistence loader
+    optional: true
+  - id: T1070.002
+    evidence: Stealth enhancements - ICMP randomization, /proc/modules, kprobe hiding, log cleanup
+    optional: true
+  - id: T1620
+    evidence: VoidLink's loader hides already-running fileless implants
+    optional: true
+
+tools_or_malware: [VoidLink]
+threat_actors: []
