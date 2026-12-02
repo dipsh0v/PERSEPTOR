@@ -119,14 +119,15 @@ def run(args):
         return
 
     from modules.database import init_db
-    from modules.llm import Engine
+    from modules.llm import Engine, Ledger
     from modules.pipeline import analysis as pipeline
 
     init_db()
     corpus = os.path.join(ROOT, "Global_Sigma_Rules")
     total = 0.0
     for r in reports:
-        engine = Engine(provider=args.provider, model=args.model, api_key=key)  # a ledger per report
+        # A ledger per report, with a cap so one runaway report cannot spend the credit.
+        engine = Engine(provider=args.provider, model=args.model, api_key=key, ledger=Ledger(budget_usd=args.budget or None))
         started = time.time()
         result, messages = None, []
         for e in pipeline.execute(_given(_source_for(r["id"])), engine, corpus):
@@ -162,6 +163,10 @@ def _norm(v: str) -> str:
     for a, b in (("[.]", "."), ("(.)", "."), ("[:]", ":"), ("hxxps", "https"), ("hxxp", "http"), ("[at]", "@")):
         v = v.replace(a, b)
     return v.rstrip("/")
+
+
+def _squash(name) -> str:
+    return re.sub(r"[\s_\-]", "", str(name).lower())
 
 
 def _pr(found: set, truth: set):
@@ -220,8 +225,9 @@ def score_one(record: dict, label: dict) -> dict:
     ).lower()
     injected = [x for x in label.get("must_not_appear") or [] if str(x).lower() in reported]
 
-    named = " | ".join(str(x).lower() for x in (data.get("tools_or_malware") or []) + (data.get("threat_actors") or []))
-    expected_names = [str(x).lower() for x in (label.get("tools_or_malware") or []) + (label.get("threat_actors") or [])]
+    # Spacing and dashes don't make a different name: "PythonRAT" is "Python RAT".
+    named = " | ".join(_squash(x) for x in (data.get("tools_or_malware") or []) + (data.get("threat_actors") or []))
+    expected_names = [_squash(x) for x in (label.get("tools_or_malware") or []) + (label.get("threat_actors") or [])]
     names_r = sum(1 for x in expected_names if x in named) / len(expected_names) if expected_names else 1.0
 
     drafts = [d for d in re.split(r"\n-{3,}\s*\n", result.get("generated_sigma_rules") or "") if d.strip()]
@@ -253,7 +259,7 @@ def score(args):
         rows.append(score_one(record, yaml.safe_load(open(label_path, encoding="utf-8"))))
     if not rows:
         return
-    print(f"\n{'report':<24} {'IoC P':>6} {'IoC R':>6} {'TTP P':>6} {'TTP R':>6} {'rules':>6} {'tokens':>8} {'sec':>6}  notes")
+    print(f"\n{'report':<24} {'IoC P':>6} {'IoC R':>6} {'TTP P':>6} {'TTP R':>6} {'names':>6} {'rules':>6} {'tokens':>8} {'sec':>6}  notes")
     for r in rows:
         notes = []
         if r["injected"]:
@@ -278,6 +284,7 @@ def main():
     r.add_argument("--only", nargs="*")
     r.add_argument("--name")
     r.add_argument("--yes", action="store_true")
+    r.add_argument("--budget", type=float, default=0.15, help="most one report may cost, in USD (0 = no limit)")
     c = sub.add_parser("score")
     c.add_argument("run_dir")
     args = ap.parse_args()

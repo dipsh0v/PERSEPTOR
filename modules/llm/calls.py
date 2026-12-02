@@ -116,7 +116,25 @@ async def _drain(ctx, events):
         pass
 
 
-async def run_async(
+# Failures worth another try: the network dropped or the provider asked us to slow down.
+RETRY_REASONS = ("connection", "rate_limit")
+RETRY_DELAYS_S = (3, 10)
+
+
+async def run_async(engine: Engine, step: str, output_type: Type[T], instructions: str, prompt: str, **kwargs) -> T:
+    """One model step, retried after a dropped connection or a rate limit. Every attempt is in the ledger."""
+    for delay in RETRY_DELAYS_S:
+        try:
+            return await _attempt(engine, step, output_type, instructions, prompt, **kwargs)
+        except LLMError as e:
+            if e.reason not in RETRY_REASONS:
+                raise
+            logger.info(f"{step}: {e.reason}, trying again in {delay}s")
+            await asyncio.sleep(delay)
+    return await _attempt(engine, step, output_type, instructions, prompt, **kwargs)
+
+
+async def _attempt(
     engine: Engine,
     step: str,
     output_type: Type[T],

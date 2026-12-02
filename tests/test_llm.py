@@ -95,3 +95,32 @@ def test_cancel_aborts_a_call_in_flight():
         run(engine, "summary", str, "i", "p")
     assert e.value.reason == "cancelled"
     assert time.time() - started < 5, "the call stopped when the run was cancelled, not when it finished"
+
+
+def test_dropped_connection_is_retried(monkeypatch):
+    from modules.llm import calls
+
+    monkeypatch.setattr(calls, "RETRY_DELAYS_S", (0, 0))
+    attempts = []
+
+    async def flaky_stream(messages, info: AgentInfo):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise pai.ModelConnectionError("test-model", "connection reset")
+        yield "ok"
+
+    engine = _engine(FunctionModel(stream_function=flaky_stream))
+    assert run(engine, "summary", str, "i", "p") == "ok"
+    s = engine.ledger.summary()
+    assert [c["status"] for c in s["by_step"]] == ["connection", "ok"]
+
+
+def test_refusal_is_not_retried():
+    async def refuse(messages, info: AgentInfo):
+        raise pai.ContentFilterError("blocked")
+        yield ""  # pragma: no cover
+
+    engine = _engine(FunctionModel(stream_function=refuse))
+    with pytest.raises(LLMError):
+        run(engine, "summary", str, "i", "p")
+    assert engine.ledger.summary()["calls"] == 1
