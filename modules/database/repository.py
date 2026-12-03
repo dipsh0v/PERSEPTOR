@@ -45,9 +45,9 @@ class ReportRepository:
                 """INSERT INTO analysis_reports
                    (id, url, timestamp, threat_summary, analysis_data,
                     generated_sigma_rules, siem_queries, sigma_matches,
-                    atomic_tests, mitre_mapping, sigma_match, hunting_queries, ioc_sigma_rules, errors,
+                    atomic_tests, mitre_mapping, sigma_match, hunting_queries, ioc_sigma_rules, errors, attack_graph,
                     provider, model, source_text, source_sha256, source_final_url, source_reader)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     report_id,
                     report_data.get("url", ""),
@@ -61,8 +61,9 @@ class ReportRepository:
                     _serialize(report_data.get("mitre_mapping")),
                     _serialize(report_data.get("sigma_match")),
                     _serialize(report_data.get("hunting_queries")),
-                    _serialize(report_data.get("ioc_sigma_rules") or []),
+                    _serialize(report_data.get("ioc_sigma_rules") or []),  # no longer produced; kept for old reports
                     _serialize(report_data.get("errors")),
+                    _serialize(report_data.get("attack_graph")),
                     report_data.get("provider", "openai"),
                     report_data.get("model"),
                     report_data.get("source_text"),
@@ -157,7 +158,10 @@ class ReportRepository:
         # Columns added later are empty on reports saved before them.
         # A missing sigma_match stays None: the UI recomputes it for older reports.
         keys = row.keys()
-        defaults = {"atomic_tests": [], "mitre_mapping": {}, "sigma_match": None, "hunting_queries": {}, "ioc_sigma_rules": [], "errors": {}}
+        defaults = {
+            "atomic_tests": [], "mitre_mapping": {}, "sigma_match": None, "hunting_queries": {}, "ioc_sigma_rules": [],
+            "errors": {}, "attack_graph": None,
+        }
         for column, empty in defaults.items():
             raw = row[column] if column in keys else None
             value = _deserialize(raw) if raw else empty

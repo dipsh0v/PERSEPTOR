@@ -58,8 +58,8 @@ const STAGES = [
 
 const TACTIC_STRIP: Array<[string, string, string?]> = [
   ['RE', 'Reconnaissance'], ['RD', 'Resource Development'], ['IA', 'Initial Access', 'T1189'], ['EX', 'Execution', 'T1204 · T1059'],
-  ['PE', 'Persistence'], ['PR', 'Privilege Escalation'], ['DE', 'Defense Evasion', 'T1218.005'], ['CA', 'Credential Access', 'T1555.003'],
-  ['DI', 'Discovery'], ['LM', 'Lateral Movement'], ['CO', 'Collection'], ['C2', 'Command and Control'], ['EF', 'Exfiltration', 'T1041'], ['IM', 'Impact'],
+  ['PE', 'Persistence'], ['PR', 'Privilege Escalation'], ['ST', 'Stealth', 'T1218.005'], ['DI', 'Defense Impairment'], ['CA', 'Credential Access', 'T1555.003'],
+  ['DS', 'Discovery'], ['LM', 'Lateral Movement'], ['CO', 'Collection'], ['C2', 'Command and Control'], ['EF', 'Exfiltration', 'T1041'], ['IM', 'Impact'],
 ];
 
 const CHAIN: Array<[string, boolean]> = [

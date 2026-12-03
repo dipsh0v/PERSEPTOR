@@ -72,3 +72,7 @@ must_not_appear:
   - fc2993e6ad8cd9f82d56d7107018e0a77c90f66d4ba208b15f9fed5cd4609910
   - 679729814dc2cc09be8f51cdeee767e67af924acff4790584ac77019a104a143
   - 68360f3a515f024a990b17ba96066b27333fe360a0e3e32b88ded9e4c23e5dd7
+
+# Reviewed 2026-12-03: techniques a model run found with a verbatim quote that shows them, checked by hand
+# against the report. They count as correct when reported (precision) but are not required (recall).
+techniques_also_valid: [T1140, T1071]

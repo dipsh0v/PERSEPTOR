@@ -29,6 +29,21 @@ def database():
     init_db()
 
 
+class FakeGraph:
+    """Stands in for modules.graph.GraphResult when the model steps are replaced."""
+
+    def __init__(self, analysis: dict):
+        self._analysis = analysis
+        self.steps = []
+        self.stats = {"steps_unverified": 0, "candidates": 0}
+
+    def analysis_data(self) -> dict:
+        return self._analysis
+
+    def to_dict(self) -> dict:
+        return {"steps": [], "indicators": [], "stats": self.stats}
+
+
 @pytest.fixture(scope="session")
 def corpus():
     from modules import sigma_matcher

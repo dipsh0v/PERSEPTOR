@@ -3,7 +3,7 @@
 import pytest
 from pydantic_ai.models.test import TestModel
 
-from conftest import CORPUS
+from conftest import CORPUS, FakeGraph
 
 from modules import ai_engine
 from modules.database import TokenUsageRepository
@@ -40,7 +40,8 @@ def fake_models(monkeypatch):
         "tools_or_malware": [],
     }
     monkeypatch.setattr(pipeline, "summarize_threat_report", lambda text, engine: "Summary.")
-    monkeypatch.setattr(pipeline, "extract_iocs_ttps", lambda text, engine: analysis)
+    monkeypatch.setattr(pipeline, "build_graph", lambda doc, engine, url: FakeGraph(analysis))
+    monkeypatch.setattr(pipeline, "digest", lambda graph: "digest")
     monkeypatch.setattr(pipeline, "draft_sigma_rules", lambda text, ocr, engine: AI_SIGMA)
     monkeypatch.setattr(pipeline, "translate_to_siem", lambda drafts, engine: {"splunk": {"query": "index=*"}})
     monkeypatch.setattr(pipeline, "hunting_queries", lambda summary, ttps, iocs, engine: {"queries": []})
@@ -86,7 +87,7 @@ def test_full_run_through_the_model_layer(corpus, monkeypatch):
     assert events[-1]["stage"] == "complete", events[-1]
     assert result["errors"] == {}
     steps = sorted(c["step"] for c in result["usage"]["by_step"])
-    assert steps == ["atomic_tests", "extraction", "hunting", "siem", "sigma", "summary"]
+    assert steps == ["atomic_tests", "attack_graph", "hunting", "siem", "sigma", "summary"]
 
     stored = [r for r in _usage_rows() if r["run_id"] == engine.ledger.run_id]
     assert len(stored) == 6 and all(r["status"] == "ok" for r in stored)
@@ -170,17 +171,3 @@ def test_usage_summary_counts_cost():
     assert round(after["total_cost_usd"] - before["total_cost_usd"], 6) == 0.25
     assert after["unpriced_requests"] - before["unpriced_requests"] == 1
 
-
-def test_defanged_indicators_survive_the_hallucination_filter():
-    text = "C2 at applefilevault[.]com and 198.51.100[.]9, payload from hxxps://cdn.example[.]net/a.sh"
-    data = {
-        "threat_actors": [], "tools_or_malware": [],
-        "indicators_of_compromise": {
-            "domains": ["applefilevault.com", "made-up.example"], "ips": ["198.51.100.9"],
-            "urls": ["https://cdn.example.net/a.sh"], "file_hashes": [],
-        },
-    }
-    ai_engine._drop_unsupported(data, text)
-    ioc = data["indicators_of_compromise"]
-    assert ioc["domains"] == ["applefilevault.com"]
-    assert ioc["ips"] == ["198.51.100.9"] and ioc["urls"] == ["https://cdn.example.net/a.sh"]

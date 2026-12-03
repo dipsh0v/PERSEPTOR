@@ -24,7 +24,6 @@ from typing import Dict, Generator, List, Optional
 from modules.ai_engine import (
     atomic_tests,
     draft_sigma_rules,
-    extract_iocs_ttps,
     hunting_queries,
     summarize_threat_report,
     translate_to_siem,
@@ -32,12 +31,11 @@ from modules.ai_engine import (
 from modules.database import ReportRepository, TokenUsageRepository
 from modules.llm import Engine
 from modules.logging_config import get_logger
-from modules.mitre_mapping import get_mitre_tags, get_tactic_summary, map_iocs_to_mitre
+from modules.graph import build_graph, digest
 from modules.pipeline.fetch import FetchError, fetch_report, keep_source
 from modules.reading import Block, Document, read_pdf
 from modules.reading.images import image_mode, ocr_available, read_images
 from modules.security import sanitize_for_json
-from modules.sigma_generator import generate_sigma_rules_for_analysis, sigma_rules_to_yaml
 from modules.sigma_matcher import flatten_matches, match_report
 
 logger = get_logger("pipeline.analysis")
@@ -72,6 +70,14 @@ class Source:
         if self.document is None:
             self.document = Document(blocks=[Block("paragraph", self.text)], source=self.label)
         self.text = self.document.text
+
+    @property
+    def full_document(self) -> Document:
+        """The document plus the text read from figures, as one quotable text."""
+        blocks = [Block(b.kind, b.text, b.page) for b in self.document.blocks]
+        if self.ocr_text:
+            blocks.append(Block("figure", "Text read from the report's figures:\n" + self.ocr_text))
+        return Document(blocks=blocks, source=self.document.source, title=self.document.title, reader=self.document.reader)
 
     @property
     def combined(self) -> str:
@@ -153,6 +159,7 @@ def _public_analysis(analysis_data: dict) -> dict:
         "ttps": analysis_data.get("ttps", []),
         "threat_actors": analysis_data.get("threat_actors", []),
         "tools_or_malware": analysis_data.get("tools_or_malware", []),
+        "campaigns": analysis_data.get("campaigns", []),
     }
 
 
@@ -186,12 +193,11 @@ class _Run:
 
     threat_summary: str = "Could not generate threat summary"
     analysis_data: dict = field(default_factory=dict)
+    attack_graph: dict = field(default_factory=dict)
     ai_sigma: str = ""
     mitre_techniques: list = field(default_factory=list)
     mitre_tags: list = field(default_factory=list)
     tactic_summary: dict = field(default_factory=dict)
-    ioc_sigma_rules: list = field(default_factory=list)
-    ioc_sigma_yaml: str = ""
     sigma_match: dict = field(default_factory=dict)
     sigma_matches: list = field(default_factory=list)
     siem_queries: dict = field(default_factory=lambda: _siem_from_ai(None))
@@ -208,35 +214,45 @@ class _Run:
 
     @property
     def all_sigma(self) -> str:
-        if self.ioc_sigma_yaml and self.ai_sigma:
-            return self.ioc_sigma_yaml + "\n---\n" + self.ai_sigma
-        return self.ioc_sigma_yaml or self.ai_sigma
+        """The behavioral drafts. Indicators are a list to load into the SIEM, not rules."""
+        return self.ai_sigma
 
 
 def _read_with_ai(source: Source, engine: Engine, run: _Run) -> Generator[Event, None, None]:
-    """Summary, IoC/TTP extraction and AI Sigma drafts, in parallel."""
-    yield event("ai_parallel", 22, "Starting parallel AI analysis...")
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        f_summary = pool.submit(summarize_threat_report, source.combined, engine)
-        f_iocs = pool.submit(extract_iocs_ttps, source.combined, engine)
+    """The attack graph and the Sigma drafts in parallel, then the summary written from the graph."""
+    yield event("ai_parallel", 22, "Starting AI analysis...")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        doc = source.full_document
+        f_graph = pool.submit(build_graph, doc, engine, source.final_url or source.label)
         f_sigma = pool.submit(draft_sigma_rules, source.text, source.ocr_text, engine)
-        yield event("threat_summary", 25, "AI analyzing threat landscape...")
-        yield event("ioc_extraction", 25, "AI extracting IoCs and TTPs...")
+        yield event("ioc_extraction", 25, "AI building the attack graph: steps, evidence, indicators...")
         yield event("ai_sigma", 25, "AI generating Sigma rules...")
 
+        graph = None
         try:
-            run.threat_summary = f_summary.result(timeout=AI_TIMEOUT)
-            yield event("threat_summary_done", 40, "Threat summary complete", {"threat_summary": run.threat_summary})
+            graph = f_graph.result(timeout=AI_TIMEOUT)
+            run.analysis_data = graph.analysis_data()
+            run.attack_graph = graph.to_dict()
+            iocs = sum(len(v) for k, v in run.analysis_data["indicators_of_compromise"].items()
+                       if k not in ("malicious_commands", "process_names"))
+            st = graph.stats
+            note = f", {st['steps_unverified']} without evidence dropped" if st["steps_unverified"] else ""
+            yield event(
+                "ioc_done", 40,
+                f"Attack graph: {len(graph.steps)} steps{note}, {len(run.analysis_data['ttps'])} techniques, "
+                f"{iocs} indicators of {st['candidates']} found",
+                {"analysis_data": _public_analysis(run.analysis_data), "attack_graph": run.attack_graph},
+            )
         except Exception as e:
-            yield event("threat_summary_done", 40, f"Threat summary failed: {run.fail('summary', e)}")
+            yield event("ioc_done", 40, f"Attack graph failed: {run.fail('attack_graph', e)}")
 
-        try:
-            run.analysis_data = f_iocs.result(timeout=AI_TIMEOUT)
-            count = sum(len(v) for v in run.analysis_data.get("indicators_of_compromise", {}).values() if isinstance(v, list))
-            yield event("ioc_done", 50, f"Extracted {count} IoCs", {"analysis_data": _public_analysis(run.analysis_data)})
-        except Exception as e:
-            run.analysis_data = {}
-            yield event("ioc_done", 50, f"IoC extraction failed: {run.fail('iocs', e)}")
+        if graph is not None:
+            yield event("threat_summary", 42, "AI writing the briefing...")
+            try:
+                run.threat_summary = summarize_threat_report(digest(graph), engine)
+                yield event("threat_summary_done", 50, "Threat summary complete", {"threat_summary": run.threat_summary})
+            except Exception as e:
+                yield event("threat_summary_done", 50, f"Threat summary failed: {run.fail('summary', e)}")
 
         try:
             run.ai_sigma = f_sigma.result(timeout=AI_TIMEOUT)
@@ -244,33 +260,36 @@ def _read_with_ai(source: Source, engine: Engine, run: _Run) -> Generator[Event,
             yield event("ai_sigma_done", 52, f"Sigma drafting failed: {run.fail('sigma', e)}")
 
 
+def mitre_mapping(analysis_data: dict) -> dict:
+    """ATT&CK view of the verified techniques: [{technique_id, ...}], counts per tactic, Sigma tags."""
+    techniques = [
+        {
+            "technique_id": t["mitre_id"], "technique_name": t["technique_name"], "tactic": t["tactic"],
+            "confidence": 1.0, "source": "attack_graph", "description": t.get("evidence") or t.get("description", ""),
+        }
+        for t in analysis_data.get("ttps", [])
+    ]
+    summary: Dict[str, int] = {}
+    for t in techniques:
+        summary[t["tactic"]] = summary.get(t["tactic"], 0) + 1
+    tags = sorted({f"attack.{t['tactic']}" for t in techniques if t["tactic"]} | {f"attack.{t['technique_id'].lower()}" for t in techniques})
+    return {"techniques": techniques, "tactic_summary": summary, "tags": tags}
+
+
 def _map_and_write(source: Source, run: _Run) -> Generator[Event, None, None]:
-    """ATT&CK mapping and IoC-based Sigma rules (local, no model calls)."""
-    yield event("rules", 55, "Generating detection rules...")
-
-    def mitre():
-        techs = map_iocs_to_mitre(run.analysis_data)
-        return techs, get_mitre_tags(techs), get_tactic_summary(techs)
-
-    def ioc_sigma():
-        rules = generate_sigma_rules_for_analysis(run.analysis_data, article_url=source.label)
-        return rules, sigma_rules_to_yaml(rules)
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        f_mitre, f_sigma = pool.submit(mitre), pool.submit(ioc_sigma)
-        try:
-            run.mitre_techniques, run.mitre_tags, run.tactic_summary = f_mitre.result(timeout=LOCAL_TIMEOUT)
-            yield event(
-                "mitre_done", 68, f"Mapped {len(run.mitre_techniques)} MITRE techniques",
-                {"mitre_mapping": {"techniques": run.mitre_techniques, "tactic_summary": run.tactic_summary, "tags": run.mitre_tags}},
-            )
-        except Exception as e:
-            yield event("mitre_done", 68, f"MITRE mapping failed: {run.fail('mitre', e)}")
-        try:
-            run.ioc_sigma_rules, run.ioc_sigma_yaml = f_sigma.result(timeout=LOCAL_TIMEOUT)
-            yield event("sigma_done", 75, f"Generated {len(run.ioc_sigma_rules)} indicator rules")
-        except Exception as e:
-            yield event("sigma_done", 75, f"IoC rule generation failed: {run.fail('ioc_rules', e)}")
+    """The ATT&CK view of the verified techniques (local, no model calls)."""
+    yield event("rules", 55, "Mapping techniques...")
+    try:
+        m = mitre_mapping(run.analysis_data)
+        run.mitre_techniques, run.mitre_tags, run.tactic_summary = m["techniques"], m["tags"], m["tactic_summary"]
+        yield event(
+            "mitre_done", 68, f"Mapped {len(run.mitre_techniques)} MITRE techniques",
+            {"mitre_mapping": {"techniques": run.mitre_techniques, "tactic_summary": run.tactic_summary, "tags": run.mitre_tags}},
+        )
+    except Exception as e:
+        yield event("mitre_done", 68, f"MITRE mapping failed: {run.fail('mitre', e)}")
+    drafts = len([d for d in run.ai_sigma.split("\n---\n") if d.strip()]) if run.ai_sigma else 0
+    yield event("sigma_done", 75, f"{drafts} behavioral Sigma drafts")
 
 
 def report_techniques(analysis_data: dict, mitre_techniques: list) -> List[dict]:
@@ -349,9 +368,9 @@ def _result(run: _Run, engine: Engine) -> dict:
     return sanitize_for_json({
         "threat_summary": run.threat_summary,
         "analysis_data": _public_analysis(run.analysis_data),
+        "attack_graph": run.attack_graph,
         "mitre_mapping": {"techniques": run.mitre_techniques, "tactic_summary": run.tactic_summary, "tags": run.mitre_tags},
         "sigma_match": run.sigma_match,
-        "ioc_sigma_rules": run.ioc_sigma_rules,
         "generated_sigma_rules": run.all_sigma,
         "siem_queries": run.siem_queries,
         "hunting_queries": run.hunting_queries,

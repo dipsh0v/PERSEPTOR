@@ -5,12 +5,10 @@ Output formats come from modules/llm/schemas.py (validated, provider-constrained
 the prompts describe the task only. Results are cached in memory per full input and model.
 """
 
-import re
 from datetime import datetime
 
-from modules.indicators import refang
 from modules.llm import Engine, run
-from modules.llm.schemas import AtomicTests, Extraction, HuntingQueries, SiemQueries, SigmaDrafts
+from modules.llm.schemas import AtomicTests, AttackGraph, HuntingQueries, SiemQueries, SigmaDrafts
 from modules.logging_config import get_logger
 from modules.pipeline.cache import ResponseCache, get_cache
 from modules.prompts.few_shot import FewShotExamples
@@ -19,12 +17,12 @@ from modules.prompts.templates import PromptTemplates
 logger = get_logger("ai_engine")
 
 # Increment when prompts or schemas change so cached results are not reused.
-PROMPT_VERSION = "v3.0"
+PROMPT_VERSION = "v4.2"
 
 # How hard the model thinks per step. Reading and reformatting need little; writing detections more.
 EFFORT = {
     "summary": "low",
-    "extraction": "medium",
+    "attack_graph": "medium",
     "sigma": "medium",
     "siem": "low",
     "hunting": "low",
@@ -39,109 +37,36 @@ def _cached(op: str, engine: Engine, *inputs: str):
     return cache, key, cache.get(key)
 
 
+# ─── Attack graph (see modules/graph.py) ──────────────────────────────────
+
+
+def attack_graph(text: str, candidates: str, commands: str, hints: str, begin: str, end: str, engine: Engine) -> AttackGraph:
+    """One model call: steps with evidence, indicator and command roles, names, for a report (or one chunk of it)."""
+    cache, key, hit = _cached("attack_graph", engine, text, candidates, commands, hints)
+    if hit:
+        return AttackGraph.model_validate(hit)
+    prompt = PromptTemplates.ATTACK_GRAPH.format(
+        candidates=candidates, commands=commands, technique_hints=hints, begin=begin, end=end, text=text
+    )
+    graph = run(engine, "attack_graph", AttackGraph, PromptTemplates.ATTACK_GRAPH_SYSTEM, prompt, effort=EFFORT["attack_graph"])
+    cache.set(key, graph.model_dump())
+    return graph
+
+
 # ─── Summary ──────────────────────────────────────────────────────────────
 
 
-def summarize_threat_report(text: str, engine: Engine) -> str:
-    cache, key, hit = _cached("summary", engine, text)
+def summarize_threat_report(digest: str, engine: Engine) -> str:
+    """The briefing, written from the attack graph's digest (graph.digest), not from the whole report."""
+    cache, key, hit = _cached("summary", engine, digest)
     if hit:
         return hit
     summary = run(
         engine, "summary", str, PromptTemplates.THREAT_ANALYST_SYSTEM,
-        PromptTemplates.THREAT_SUMMARY_COT.format(text=text), effort=EFFORT["summary"],
+        PromptTemplates.THREAT_SUMMARY_COT.format(text=digest), effort=EFFORT["summary"],
     ).strip()
     cache.set(key, summary)
     return summary
-
-
-# ─── IoC and TTP extraction ───────────────────────────────────────────────
-
-
-def extract_iocs_ttps(text: str, engine: Engine) -> dict:
-    """Indicators, techniques, tools and actors, with items the text does not contain removed."""
-    cache, key, hit = _cached("extraction", engine, text)
-    if hit:
-        return hit
-    found = run(
-        engine, "extraction", Extraction, PromptTemplates.IOC_EXTRACTOR_SYSTEM,
-        PromptTemplates.IOC_EXTRACTION_COT.format(text=text), effort=EFFORT["extraction"],
-    )
-    data = found.model_dump()
-    _drop_unsupported(data, text)
-    if not data["tools_or_malware"]:
-        data["tools_or_malware"] = _tool_names_from_text(text, data)
-    cache.set(key, data)
-    return data
-
-
-def _drop_unsupported(data: dict, text: str) -> None:
-    """
-    Remove actors, tools, hashes, domains, IPs and URLs that do not appear in the source text.
-    The model refangs indicators (example[.]com becomes example.com), so they are looked for in the
-    refanged text too.
-    """
-    low = text.lower() + "\n" + refang(text).lower()
-    removed = []
-
-    def keep(kind, values, present):
-        kept = []
-        for v in values:
-            s = str(v).strip()
-            if present(s):
-                kept.append(s)
-            else:
-                removed.append(f"{kind} '{s[:40]}'")
-        return kept
-
-    data["threat_actors"] = keep("actor", data.get("threat_actors", []), lambda s: s.lower() in low)
-    actors = {a.lower() for a in data["threat_actors"]}
-    data["tools_or_malware"] = keep(
-        "tool", data.get("tools_or_malware", []), lambda s: s.lower() not in actors and s.lower() in low
-    )
-    ioc = data["indicators_of_compromise"]
-    ioc["file_hashes"] = keep("hash", ioc.get("file_hashes", []), lambda s: s.lower() in low)
-    ioc["domains"] = keep("domain", ioc.get("domains", []), lambda s: s.lower() in low)
-    ioc["ips"] = keep("ip", ioc.get("ips", []), lambda s: s in low)
-    ioc["urls"] = keep(
-        "url", ioc.get("urls", []),
-        lambda s: s.lower() in low or s.replace("http://", "").replace("https://", "").split("/")[0].lower() in low,
-    )
-    if removed:
-        logger.warning(f"Removed {len(removed)} items not found in the source text: " + "; ".join(removed[:10]))
-
-
-_TOOL_SUFFIX = re.compile(
-    r"\b(\w+(?:Loader|Backdoor|RAT|Dropper|Stealer|Implant|Beacon|Agent|Commander|Injector|Downloader|"
-    r"Rootkit|Wiper|Ransomware|Trojan|Keylogger|Exploit|Payload|Shell|Miner|Botnet|Proxy|Tunnel))\b"
-)
-_CAMEL = re.compile(r"\b([A-Z][a-z]+(?:[A-Z][a-z]+)+)\b")
-_KNOWN_TOOLS = [
-    "ShadowPad", "Cobalt Strike", "Mimikatz", "Metasploit", "PlugX", "Spyder", "RPipeCommander", "ScatterBee",
-    "NightDoor", "Brute Ratel", "Sliver", "SodaMaster", "IcedID", "QakBot", "Emotet", "TrickBot", "BazarLoader",
-    "Beacon", "Meterpreter", "BloodHound", "Rubeus", "SharpHound", "LaZagne", "PsExec", "WinPEAS", "LinPEAS",
-    "Chisel", "Ngrok", "Impacket", "DynoWiper", "PromptSpy", "MiniDump",
-]
-_NOT_TOOLS = {
-    "microsoft", "windows", "linux", "google", "facebook", "twitter", "github", "figure", "table", "overview",
-    "appendix", "references", "conclusion", "background", "however", "moreover", "furthermore", "therefore",
-    "indicators", "compromise", "research", "attribution", "javascript", "powershell", "typescript", "dockerfile",
-    "iocs", "ttps", "cves", "apts", "sentinelone", "crowdstrike", "mandiant", "fireeye", "kaspersky", "symantec",
-    "mcafee", "trendmicro", "paloalto", "fortinet", "checkpoint", "sophos", "bitdefender", "carbonblack", "cylance",
-    "webroot", "malwarebytes", "avast", "norton", "eset", "youtube", "linkedin", "stackoverflow", "wordpress",
-    "outlook", "onedrive", "sharepoint", "virustotal", "hybridanalysis", "anyrun",
-}
-
-
-def _tool_names_from_text(text: str, data: dict) -> list:
-    """When the model named no tools: CamelCase names, tool-like suffixes and known tools seen at least twice."""
-    low = text.lower()
-    candidates = {m.group(1) for m in _CAMEL.finditer(text)} | {m.group(1) for m in _TOOL_SUFFIX.finditer(text)}
-    candidates |= {n for n in _KNOWN_TOOLS if n.lower() in low}
-    skip = {a.lower() for a in data.get("threat_actors", [])} | {c.lower() for c in data.get("campaigns", [])} | _NOT_TOOLS
-    found = sorted(c for c in candidates if c.lower() not in skip and len(c) >= 3 and low.count(c.lower()) >= 2)
-    if found:
-        logger.info(f"Tool names taken from the text: {found}")
-    return found
 
 
 # ─── Detections ───────────────────────────────────────────────────────────

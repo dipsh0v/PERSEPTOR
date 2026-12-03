@@ -96,3 +96,50 @@ share of labeled technique quotes, `chars` what the models are sent.
   a hash cut before its last character) are joined.
 - Six technique quotes in the labels were paraphrased and are now verbatim; the scorer ignores
   curly quotes and dashes.
+
+## 2026-12-04 · Phase 3 evidence-grounded extraction · claude-haiku-5-5
+
+Indicators are found by pattern and the model only labels their role; one attack-graph call per
+report returns steps with verbatim quotes, checked against the text and against ATT&CK v20. Run
+`phase3b-haiku-5-5` (prompt v4.1): 14 reports, $0.38, mean 117 s per report; four reports come from
+a probe with the same prompt, their indicator-list rules removed offline.
+
+Scored with the reviewed labels below, all runs alike:
+
+| run | IoC P | IoC R | TTP P | TTP R | names | failed steps |
+|---|---|---|---|---|---|---|
+| Phase 0 (`baseline-haiku`) | 0.81 | 0.78 | 0.89 | 0.93 | 1.00 | 2 |
+| Phase 1 (`phase1-haiku-5-5`) | 0.83 | 0.76 | 0.90 | 0.92 | 0.93 | 0 |
+| Phase 3, prompt v4.0 | 0.88 | 0.98 | 0.84 | 0.78 | 0.97 | 0 |
+| **Phase 3, prompt v4.1** | **0.86** | **0.98** | **0.89** | **0.88** | 0.89 | 0 |
+
+- Indicator recall 0.76 → 0.98: patterns find 99% of the labeled indicators before any model runs;
+  asec-softwareok 0.38 → 1.00, ms-macos-clickfix 0.18 → 1.00, dfir-bumblebee-akira 0.57 → 1.00.
+  The trap in asec-softwareok (the clean installer hash next to the trojanized one) is labeled benign.
+- 262 steps, 1 without its quote in the text; 11 revoked technique IDs replaced by their v20 successor.
+- Prompt v4.0 gave one technique per step (214 of 262), dropping how a command ran (PowerShell, a
+  service) and preferring sub-techniques the report did not name. v4.1 asks for every technique the
+  quote shows and the parent unless the variant is named: technique recall 0.78 → 0.88.
+- Technique recall is still below Phase 1 (0.88 vs 0.92), at the same precision; every reported
+  technique now carries a quote that was found in the report.
+- Names 0.89: asec-softwareok's "Python RAT" is a description, not a family name, and cisa-safepay
+  misses WinRAR, ScreenConnect and NetExec.
+
+Label review: 62 techniques reported with a quote were missing from the labels (written from the
+reports' own ATT&CK tables). Each was checked against the report: 45 are shown by their quote and are
+now listed under `techniques_also_valid` (they count for precision, not recall), e.g. `nxc smb …
+--no-bruteforce` → T1110.003, `reg query … MachineGuid` → T1012, BYOVD to disable EDR → T1685. 17 were
+rejected, e.g. `net group "Domain Admins"` → T1033 (that is T1069.002), junk bytes written by a wiper →
+T1001.001 (a C2 technique), "likely used to exfiltrate" → T1567.002 (speculation). The scorer also
+compares technique IDs in the current ATT&CK version (T1562.001 is T1685 since v19) and counts campaign
+names.
+
+Command lines (`phase3c-commands`, prompt v4.2, 3 reports, $0.10): before, the attack graph carried 17%
+of the command lines found by pattern (`wbadmin … ntds.dit`, `insmod vl_stealth.ko`, `tasklist | find
+lsass` were missing). Commands are now found by pattern and labeled by role (attacker, defender's
+hunting query, example); steps carry twice as many commands (bumblebee 9 → 18, etherrat 9 → 17) and
+79 observables (process, parent, path, registry, service) for rules to be written from, 2 dropped as
+not in the text.
+
+Output tokens by step (v4.1): Sigma drafts 185k, lab tests 130k, attack graph 140k, hunting 100k,
+SIEM 64k, summary 23k. Indicator-list Sigma rules are no longer produced: drafts are behavioral only.

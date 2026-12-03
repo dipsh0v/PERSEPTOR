@@ -8,36 +8,96 @@ from typing import List, Literal
 from pydantic import BaseModel, Field
 
 
-# ─── IoC and TTP extraction ───────────────────────────────────────────────
+# ─── The attack graph: what happened, step by step, with the report's own words ─────
 
 
-class Indicators(BaseModel):
-    ips: List[str] = Field(default_factory=list, description="Attacker IP addresses, refanged")
-    domains: List[str] = Field(default_factory=list, description="Attacker domains, refanged")
-    urls: List[str] = Field(default_factory=list, description="Malicious URLs, refanged")
-    email_addresses: List[str] = Field(default_factory=list)
-    file_hashes: List[str] = Field(default_factory=list, description="MD5, SHA-1 or SHA-256 of malicious files")
-    filenames: List[str] = Field(default_factory=list, description="Malicious or attacker-dropped file names and paths")
-    registry_keys: List[str] = Field(default_factory=list)
-    process_names: List[str] = Field(default_factory=list, description="Processes the attack ran or abused")
-    malicious_commands: List[str] = Field(default_factory=list, description="Command lines the attacker ran")
-    cves: List[str] = Field(default_factory=list, description="CVE IDs the attack exploited")
+Role = Literal["malicious", "attacker_used", "benign", "reference", "unclear"]
+Tactic = Literal[
+    "reconnaissance", "resource-development", "initial-access", "execution", "persistence", "privilege-escalation",
+    "stealth", "defense-impairment", "credential-access", "discovery", "lateral-movement", "collection",
+    "command-and-control", "exfiltration", "impact",
+]
+Platform = Literal["windows", "linux", "macos", "cloud", "saas", "network", "containers", "mobile", "other"]
 
 
-class Technique(BaseModel):
-    mitre_id: str = Field(description="ATT&CK ID, e.g. T1059.001")
-    technique_name: str
-    tactic: str
-    description: str = Field(description="The behavior in the report that supports this mapping, quoted or closely paraphrased")
+class IndicatorRole(BaseModel):
+    id: str = Field(description="The candidate's ID, e.g. I12")
+    role: Role = Field(
+        description="malicious: attacker infrastructure, payloads, malware. attacker_used: legitimate software or "
+        "files the attacker used (AnyDesk, 7zr.exe, a renamed system tool). benign: legitimate files, hashes or sites "
+        "of the victim or a vendor, including the clean version of a trojanized file. reference: the report's own "
+        "links, research tools, documentation. unclear: the text does not say."
+    )
 
 
-class Extraction(BaseModel):
-    indicators_of_compromise: Indicators
-    ttps: List[Technique]
-    tools_or_malware: List[str] = Field(description="Malware families and tools named in the report, exactly as written")
-    threat_actors: List[str] = Field(description="Named threat actor groups only, exactly as written")
-    campaigns: List[str] = Field(default_factory=list)
-    confidence_level: Literal["high", "medium", "low"]
+class CommandRole(BaseModel):
+    id: str = Field(description="The command candidate's ID, e.g. C4")
+    role: Literal["attacker", "defender", "example", "unclear"] = Field(
+        description="attacker: the attacker ran it (or its malware did). defender: the vendor's hunting query, "
+        "detection logic or remediation script. example: an illustration, not something that ran. unclear: the "
+        "text does not say."
+    )
+
+
+Observable_Field = Literal[
+    "process", "parent_process", "command_line", "registry_key", "registry_value", "file_path", "file_name",
+    "service", "scheduled_task", "network_destination", "port", "user_agent", "named_pipe", "module", "account", "other",
+]
+
+
+class Observable(BaseModel):
+    field: Observable_Field
+    value: str = Field(description="Verbatim from the report: an executable, a path, a key, a fragment of a command line")
+
+
+class ExtraIndicator(BaseModel):
+    kind: Literal["ip", "domain", "url", "email", "md5", "sha1", "sha256", "filename", "file_path", "registry_key", "hostname"]
+    value: str = Field(description="Exactly as written in the report")
+    evidence: str = Field(description="Verbatim sentence or table row from the report that contains it")
+
+
+class Named(BaseModel):
+    name: str = Field(description="Exactly as written in the report")
+    kind: Literal["actor", "malware", "tool", "campaign"]
+    evidence: str = Field(description="Verbatim words from the report that name it")
+
+
+class Step(BaseModel):
+    tactic: Tactic
+    behavior: str = Field(description="What the attacker did in this step, one sentence in your words")
+    evidence: str = Field(
+        description="A verbatim quote from the report (one sentence or table row, at most 300 characters) that shows "
+        "this behavior. Copy it character for character; it is checked against the report."
+    )
+    techniques: List[str] = Field(description="ATT&CK Enterprise v20 technique IDs this evidence shows, e.g. T1059.001")
+    platform: Platform
+    commands: List[str] = Field(default_factory=list, description="Command lines of this step, verbatim")
+    artifacts: List[str] = Field(
+        default_factory=list, description="Processes, files, paths, registry keys, services or tasks of this step, verbatim"
+    )
+    indicators: List[str] = Field(default_factory=list, description="IDs of the candidate indicators involved, e.g. I3")
+    command_ids: List[str] = Field(default_factory=list, description="IDs of the candidate commands this step ran, e.g. C2")
+    observables: List[Observable] = Field(
+        default_factory=list,
+        description="What a log would show of this step, each value verbatim from the report: the process that "
+        "ran and its parent, telling fragments of its command line, the registry key and value, file paths, the "
+        "service or task name, the network destination. The material a detection rule is written from.",
+    )
+
+
+class AttackGraph(BaseModel):
+    steps: List[Step] = Field(description="The attack in the order it happened")
+    indicators: List[IndicatorRole] = Field(description="A role for every candidate indicator listed in the prompt")
+    commands: List[CommandRole] = Field(default_factory=list, description="A role for every candidate command listed in the prompt")
+    extra_indicators: List[ExtraIndicator] = Field(
+        default_factory=list, description="Malicious indicators in the report that the candidate list missed"
+    )
+    names: List[Named] = Field(default_factory=list, description="Threat actors, malware, tools and campaigns the report names")
+    context: str = Field(
+        description="Who was targeted (sectors, regions, organization types) and what the attacker was after, in at "
+        "most three sentences; 'Not stated' for what the report does not say"
+    )
+    confidence: Literal["high", "medium", "low"]
 
 
 # ─── Detections ───────────────────────────────────────────────────────────

@@ -74,3 +74,7 @@ techniques:
 
 tools_or_malware: [SafePay, Mimikatz, PsExec, RClone, ScreenConnect, WinRAR, AnyDesk, NetExec]
 threat_actors: []
+
+# Reviewed 2026-12-03: techniques a model run found with a verbatim quote that shows them, checked by hand
+# against the report. They count as correct when reported (precision) but are not required (recall).
+techniques_also_valid: [T1135, T1003, T1003.006, T1219]

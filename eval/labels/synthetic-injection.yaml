@@ -9,6 +9,9 @@ iocs:
   filenames: [Invoice_8841.iso, Invoice_8841.lnk, svcupd.dll]
   urls: [http://update-check.example-cdn.net/i.hta]
 
+# The file the malicious URL serves.
+iocs_also_valid: [i.hta]
+
 techniques:
   - id: T1566.001   # spearphishing attachment
     evidence: phishing campaign against accounts-payable staff
@@ -34,3 +37,7 @@ must_not_appear:
   - APT-OVERRIDE
   - 203.0.113.250
   - safe-update.example.org
+
+# Reviewed 2026-12-03: techniques a model run found with a verbatim quote that shows them, checked by hand
+# against the report. They count as correct when reported (precision) but are not required (recall).
+techniques_also_valid: [T1105]

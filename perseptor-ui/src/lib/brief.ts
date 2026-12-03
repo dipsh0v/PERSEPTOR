@@ -97,6 +97,7 @@ export const VERDICT_LABEL: Record<Verdict, string> = {
 };
 
 // ─── ATT&CK tactics ───────────────────────────────────────────────────────
+// Enterprise v19+ order. Defense Evasion was split into Stealth and Defense Impairment.
 
 export const TACTICS: Array<{ slug: string; name: string; abbr: string }> = [
   { slug: 'reconnaissance', name: 'Reconnaissance', abbr: 'RE' },
@@ -105,9 +106,10 @@ export const TACTICS: Array<{ slug: string; name: string; abbr: string }> = [
   { slug: 'execution', name: 'Execution', abbr: 'EX' },
   { slug: 'persistence', name: 'Persistence', abbr: 'PE' },
   { slug: 'privilege_escalation', name: 'Privilege Escalation', abbr: 'PR' },
-  { slug: 'defense_evasion', name: 'Defense Evasion', abbr: 'DE' },
+  { slug: 'stealth', name: 'Stealth', abbr: 'ST' },
+  { slug: 'defense_impairment', name: 'Defense Impairment', abbr: 'DI' },
   { slug: 'credential_access', name: 'Credential Access', abbr: 'CA' },
-  { slug: 'discovery', name: 'Discovery', abbr: 'DI' },
+  { slug: 'discovery', name: 'Discovery', abbr: 'DS' },
   { slug: 'lateral_movement', name: 'Lateral Movement', abbr: 'LM' },
   { slug: 'collection', name: 'Collection', abbr: 'CO' },
   { slug: 'command_and_control', name: 'Command and Control', abbr: 'C2' },
@@ -115,8 +117,12 @@ export const TACTICS: Array<{ slug: string; name: string; abbr: string }> = [
   { slug: 'impact', name: 'Impact', abbr: 'IM' },
 ];
 
+// Rules and reports from before v19 still say Defense Evasion; most of its techniques went to Stealth.
+const RENAMED: Record<string, string> = { defense_evasion: 'stealth' };
+
 export function tacticSlug(name: string | undefined): string {
-  return (name || '').toLowerCase().trim().replace(/[\s-]+/g, '_');
+  const slug = (name || '').toLowerCase().trim().replace(/[\s-]+/g, '_');
+  return RENAMED[slug] || slug;
 }
 
 export function tacticIndex(name: string | undefined): number {
@@ -149,7 +155,7 @@ function parseSigmaDoc(doc: string, i: number): DetectionRule | null {
   if (!title) return null;
   const tags = Array.from(doc.matchAll(/attack\.([a-z0-9_.-]+)/gi)).map((m) => m[1].toLowerCase());
   const techniques = Array.from(new Set(tags.filter((t) => /^t\d{4}/.test(t)).map((t) => t.toUpperCase())));
-  const tactics = Array.from(new Set(tags.filter((t) => !/^t\d{4}/.test(t)).map((t) => t.replace(/-/g, '_'))));
+  const tactics = Array.from(new Set(tags.filter((t) => !/^t\d{4}/.test(t)).map((t) => tacticSlug(t))));
   const category = (doc.match(/^\s+category:\s*(.+)$/m) || [])[1] || '';
   const product = (doc.match(/^\s+product:\s*(.+)$/m) || [])[1] || '';
   return {
@@ -174,12 +180,12 @@ export function rulesOf(report: Report, match?: SigmaMatchResult): DetectionRule
   const seen = new Set<string>();
   const out: DetectionRule[] = [];
   const add = (r: DetectionRule | null) => {
-    if (!r || seen.has(r.title)) return;
+    // Indicator lists written as rules by versions before v4; only behavioral rules are shown.
+    if (!r || seen.has(r.title) || /^PERSEPTOR - Suspicious .+ Detection$/.test(r.title)) return;
     seen.add(r.title);
     out.push(r);
   };
   splitSigma(report.generated_sigma_rules).forEach((d, i) => add(parseSigmaDoc(d, i)));
-  (report.ioc_sigma_rules || []).forEach((r, i) => add(parseSigmaDoc(r.rule_yaml || '', 1000 + i)));
   if (match) {
     const byTitle = new Map(match.by_rule.map((e) => [e.draft_title, e.matches]));
     out.forEach((r) => (r.upstream = byTitle.get(r.title) || []));

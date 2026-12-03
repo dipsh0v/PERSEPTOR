@@ -104,3 +104,7 @@ techniques:
 
 tools_or_malware: [TeamPCP cloud stealer, CanisterWorm]
 threat_actors: [TeamPCP]
+
+# Reviewed 2026-12-03: techniques a model run found with a verbatim quote that shows them, checked by hand
+# against the report. They count as correct when reported (precision) but are not required (recall).
+techniques_also_valid: [T1003.007, T1550.001, T1071.001]

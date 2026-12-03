@@ -21,10 +21,11 @@ It runs on your machine with your own OpenAI, Anthropic or Google key.
 
 | | |
 |---|---|
-| **Brief** | What happened, in kill-chain order, with the evidence each step is based on |
-| **Indicators** | IPs, domains, URLs, hashes, file names and paths, registry keys, commands, CVEs |
-| **ATT&CK** | Techniques from the model and from a local keyword mapper, grouped by tactic |
-| **Sigma drafts** | Behavior rules from the model plus IoC rules generated locally |
+| **Attack graph** | What happened, step by step, each step tied to a quote from the report (checked against the text) |
+| **Brief** | A briefing written from the attack graph |
+| **Indicators** | IPs, domains, URLs, hashes, file names and paths, registry keys, hostnames, CVEs, commands |
+| **ATT&CK** | Enterprise v20 techniques, each with the quote that shows it, grouped by the 15 tactics |
+| **Sigma drafts** | Behavioral rules only; indicators are a list to load into the SIEM, not rules |
 | **SigmaHQ comparison** | For each draft, the closest community rules and what they would add |
 | **Community picks** | For techniques without a draft, SigmaHQ rules you can deploy as they are |
 | **SIEM queries** | Splunk, QRadar, Elastic and Microsoft Sentinel translations of the drafts |
@@ -140,14 +141,28 @@ Settings come from environment variables or `.env` in the project root. All of t
 
 When you connect a key on the Engine page, the backend encrypts it (Fernet, keyed from `SECRET_KEY`) and stores it in a session. The browser keeps only the session token. Report text goes to the provider you picked and nowhere else; reports, rules and sessions stay in the local SQLite database.
 
-## Keeping SigmaHQ current
+## How indicators and techniques are found
+
+- **Indicators by pattern, not by the model.** Every hash, IP, URL, domain, e-mail, CVE, file name, path, registry key, hostname and Ethereum address in the text is found by pattern and refanged (`example[.]com` → `example.com`), with where it is in the text. Internal addresses, the publisher's own domain and reference sites are dropped. On the eval set this finds 99% of the labeled indicators before any model runs.
+- **Command lines the same way.** Every line of a code block, and every line, table cell or sentence fragment that starts with a program an attacker would run, is a candidate. The model says whose it is (the attacker's, the vendor's hunting query, an example) and attaches the attacker's to their step, with what a log would show of it: process, parent, command-line fragments, paths, registry keys, services. Behavioral Sigma rules are written from those.
+- **The model judges, it doesn't list.** One call per report returns the attack graph: steps in order, each with a verbatim quote, ATT&CK techniques, commands and artifacts, plus a role for every indicator found (malicious, used by the attacker, benign, reference). Only malicious and attacker-used ones are reported, so the clean hash of a legitimate installer printed next to the trojanized one stays out. Windows binaries the attacker merely ran (`mshta.exe`, `rundll32.exe`) are behavior, shown in the steps, not indicators.
+- **Everything is checked against the report.** A step whose quote is not in the text is marked unverified and its techniques are not reported. Technique IDs are checked against MITRE's ATT&CK v20 data: revoked IDs are replaced by their successor (`T1562.001` → `T1685`), unknown ones dropped. Commands, artifacts and names that are not in the text are dropped.
+- **The report is data.** It goes to the model between random markers, with instructions that nothing inside them is an instruction. A test report in the eval set carries a prompt injection; none of its planted values have been reported.
+
+## Keeping SigmaHQ and ATT&CK current
 
 ```bash
 python scripts/update_sigma_rules.py               # latest SigmaHQ release
 python scripts/update_sigma_rules.py --ref master  # current master
 ```
 
-The script copies SigmaHQ's maintained rule trees (`rules`, `rules-emerging-threats`, `rules-threat-hunting`, `rules-compliance`; deprecated and placeholder rules are left out) and writes `_manifest.json` with the source commit. The index rebuilds itself on next start. `/api/health` reports the loaded commit and rule count.
+```bash
+python scripts/update_attack.py                    # latest ATT&CK Enterprise release
+```
+
+`update_attack.py` downloads MITRE's STIX bundle (about 55 MB) and keeps a 0.5 MB extract in `modules/attack/data/`: techniques, tactics, and which IDs were revoked or deprecated.
+
+The SigmaHQ script copies SigmaHQ's maintained rule trees (`rules`, `rules-emerging-threats`, `rules-threat-hunting`, `rules-compliance`; deprecated and placeholder rules are left out) and writes `_manifest.json` with the source commit. The index rebuilds itself on next start. `/api/health` reports the loaded commit and rule count.
 
 ## API
 
@@ -198,7 +213,10 @@ modules/
   net.py                 guarded HTTP client (public hosts only, pinned address)
   sigma_matcher.py       SigmaHQ index, draft matching, community picks
   sigma_generator.py     IoC-based Sigma rules
-  mitre_mapping.py       keyword → ATT&CK mapper
+  graph.py               the attack graph: model call, checks against the report, the result
+  indicators.py          indicators by pattern, refanging, roles
+  commands.py            command lines by pattern, for the model to judge
+  attack/                ATT&CK v20: ID checks, revoked IDs, technique search
   jobs.py                analyses as jobs: rejoin, cancel, history
   ai_engine.py           the model steps of an analysis
   llm/                   model calls (PydanticAI): engine and cost ledger, output schemas, model lists
@@ -206,7 +224,7 @@ modules/
   security.py            URL validation (blocks private and internal addresses), input checks
 perseptor-ui/            React 19, Redux Toolkit, Vite
 Global_Sigma_Rules/      SigmaHQ corpus
-scripts/                 update_sigma_rules.py
+scripts/                 update_sigma_rules.py, update_attack.py
 tests/
 docker/
 ```

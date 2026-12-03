@@ -34,7 +34,9 @@ def get_db_connection() -> sqlite3.Connection:
 
 
 # Result parts stored as JSON, beyond the original columns.
-REPORT_JSON_COLUMNS = ("atomic_tests", "mitre_mapping", "sigma_match", "hunting_queries", "ioc_sigma_rules", "errors")
+REPORT_JSON_COLUMNS = (
+    "atomic_tests", "mitre_mapping", "sigma_match", "hunting_queries", "ioc_sigma_rules", "errors", "attack_graph",
+)
 # The text the analysis read (article, tables, OCR), kept so a report can be re-run or evaluated.
 # Where it came from: the raw bytes are kept under data/sources/<sha256>.
 REPORT_TEXT_COLUMNS = ("source_text", "source_sha256", "source_final_url", "source_reader")

@@ -45,3 +45,7 @@ techniques:
 tools_or_malware: [ShadowPad, ScatterBee, Spyder, SodaMaster, RPipeCommander]
 threat_actors: [FishMonger]
 must_not_appear: [juniper.net]
+
+# Reviewed 2026-12-03: techniques a model run found with a verbatim quote that shows them, checked by hand
+# against the report. They count as correct when reported (precision) but are not required (recall).
+techniques_also_valid: [T1078.002, T1033, T1105, T1218.011, T1055, T1071, T1046]

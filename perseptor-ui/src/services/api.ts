@@ -228,15 +228,6 @@ export interface AnalysisResult {
     tools_or_malware: string[];
   };
   mitre_mapping?: MitreMapping;
-  ioc_sigma_rules?: Array<{
-    title: string;
-    rule_yaml: string;
-    category: string;
-    level: string;
-    tags: string[];
-    ioc_type: string;
-    ioc_count: number;
-  }>;
   generated_sigma_rules: string;
   siem_queries: SIEMQueries;
   hunting_queries?: HuntingQueries;

@@ -7,7 +7,7 @@ from pydantic_ai.models.test import TestModel
 
 from modules.llm import Engine, Ledger, LLMError, run
 from modules.llm.calls import _classify
-from modules.llm.schemas import Extraction, SigmaDrafts
+from modules.llm.schemas import AttackGraph, SigmaDrafts
 
 
 def _engine(model, budget=None):
@@ -16,11 +16,11 @@ def _engine(model, budget=None):
 
 def test_typed_output_and_ledger():
     engine = _engine(TestModel())
-    out = run(engine, "extraction", Extraction, "instructions", "report text", effort="medium")
-    assert isinstance(out, Extraction)
+    out = run(engine, "attack_graph", AttackGraph, "instructions", "report text", effort="medium")
+    assert isinstance(out, AttackGraph)
     s = engine.ledger.summary()
     assert s["calls"] == 1 and s["failed"] == 0 and s["input_tokens"] > 0
-    assert s["by_step"][0]["step"] == "extraction" and s["by_step"][0]["status"] == "ok"
+    assert s["by_step"][0]["step"] == "attack_graph" and s["by_step"][0]["status"] == "ok"
 
 
 def test_text_output():

@@ -125,3 +125,7 @@ techniques:
 tools_or_malware: [EtherRAT, TukTuk, GoTo Resolve, Rclone, Mimikatz, NetExec]
 threat_actors: []
 must_not_appear: []
+
+# Reviewed 2026-12-03: techniques a model run found with a verbatim quote that shows them, checked by hand
+# against the report. They count as correct when reported (precision) but are not required (recall).
+techniques_also_valid: [T1112, T1087.002, T1071.001, T1012, T1057, T1110.003, T1543.003, T1078, T1570]
