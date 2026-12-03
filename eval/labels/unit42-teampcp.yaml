@@ -87,7 +87,7 @@ techniques:
     evidence: encrypted using an AES-256-CBC session key, which was further secured with a hard-coded 4096-bit RSA public key
     optional: true
   - id: T1102
-    evidence: Internet Computer (ICP) canister for C2, providing a tamper-proof dead-drop
+    evidence: Internet Computer Protocol (ICP) canister for C2, providing a tamper-proof dead-drop
   - id: T1036
     evidence: masqueraded their activity as legitimate services
   - id: T1046

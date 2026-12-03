@@ -39,7 +39,7 @@ techniques:
   - id: T1105
     evidence: connects to an external server to download a tool to decompress archives and a Python RAT package
   - id: T1053.005
-    evidence: registering a scheduled task named "\UPnp\MicrosoftEdge_dcntel"
+    evidence: registering a scheduled task named
   - id: T1059.006
     evidence: executes the Python RAT through the Python interpreter
   - id: T1571
@@ -53,7 +53,7 @@ techniques:
   - id: T1518.001
     evidence: compares it with an internal list of security product identifiers
   - id: T1036.005
-    evidence: running the legitimate Q-Dir or DesktopOK to lower the user's suspicion
+    evidence: runs the legitimate Q-Dir or DesktopOK to lower the user's suspicion
     optional: true
   - id: T1059
     evidence: Shell command execution ... Python code execution

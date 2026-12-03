@@ -46,8 +46,8 @@ class ReportRepository:
                    (id, url, timestamp, threat_summary, analysis_data,
                     generated_sigma_rules, siem_queries, sigma_matches,
                     atomic_tests, mitre_mapping, sigma_match, hunting_queries, ioc_sigma_rules, errors,
-                    provider, model, source_text)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    provider, model, source_text, source_sha256, source_final_url, source_reader)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     report_id,
                     report_data.get("url", ""),
@@ -66,6 +66,9 @@ class ReportRepository:
                     report_data.get("provider", "openai"),
                     report_data.get("model"),
                     report_data.get("source_text"),
+                    report_data.get("source_sha256"),
+                    report_data.get("source_final_url"),
+                    report_data.get("source_reader"),
                 ),
             )
             conn.commit()

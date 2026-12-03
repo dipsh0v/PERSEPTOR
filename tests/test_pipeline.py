@@ -122,7 +122,9 @@ def test_source_error_ends_the_stream():
 
 
 def test_short_pdf_is_rejected(monkeypatch):
-    monkeypatch.setattr(pipeline, "extract_text_from_pdf_bytes", lambda b: "tiny")
+    from modules.reading import Block, Document
+
+    monkeypatch.setattr(pipeline, "read_pdf", lambda b, name: Document(blocks=[Block("paragraph", "tiny")]))
     events = list(pipeline.execute(pipeline.acquire_pdf(b"%PDF", "x.pdf"), _engine(), "unused"))
     assert events[-1]["stage"] == "error"
     assert "from PDF (4 chars)" in events[-1]["message"]
@@ -167,3 +169,18 @@ def test_usage_summary_counts_cost():
     assert after["total_requests"] - before["total_requests"] == 2
     assert round(after["total_cost_usd"] - before["total_cost_usd"], 6) == 0.25
     assert after["unpriced_requests"] - before["unpriced_requests"] == 1
+
+
+def test_defanged_indicators_survive_the_hallucination_filter():
+    text = "C2 at applefilevault[.]com and 198.51.100[.]9, payload from hxxps://cdn.example[.]net/a.sh"
+    data = {
+        "threat_actors": [], "tools_or_malware": [],
+        "indicators_of_compromise": {
+            "domains": ["applefilevault.com", "made-up.example"], "ips": ["198.51.100.9"],
+            "urls": ["https://cdn.example.net/a.sh"], "file_hashes": [],
+        },
+    }
+    ai_engine._drop_unsupported(data, text)
+    ioc = data["indicators_of_compromise"]
+    assert ioc["domains"] == ["applefilevault.com"]
+    assert ioc["ips"] == ["198.51.100.9"] and ioc["urls"] == ["https://cdn.example.net/a.sh"]

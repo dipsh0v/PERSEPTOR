@@ -1,154 +1,107 @@
 """
-Article fetching for URL analysis.
+Getting a report from a URL.
 
-Static HTTP first (fast, keeps tables intact), Playwright only when the page
-needs JavaScript or the static text is too thin.
+The guarded fetcher downloads it (public hosts only, the checked address pinned, size capped),
+the bytes pick the reader (a link can serve a PDF), and a headless browser is used only when the
+static page has no article text. A link that was redirected to the site's front page is refused:
+reading a home page as the report silently produces a wrong analysis.
+
+The raw bytes are kept under data/sources/<sha256>, so a report can be read again later.
 """
 
-import re
-from typing import Tuple
+import hashlib
+import os
+from dataclasses import dataclass
+from typing import Optional
+from urllib.parse import urlparse
 
-import requests
-from bs4 import BeautifulSoup
-
-from modules.content_fetcher import fetch_page_content
+from modules.config import config
 from modules.logging_config import get_logger
-from modules.net import BlockedURL, fetch
+from modules.net import fetch
+from modules.reading import Document, article_chars, is_pdf, read_bytes, read_html
+from modules.reading.browser import render_html
+from modules.reading.html import MIN_ARTICLE_CHARS
 
 logger = get_logger("pipeline.fetch")
 
-_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "Accept-Language": "en-US,en;q=0.9",
-    "Accept-Encoding": "gzip, deflate",
-}
-
-# Class names that usually wrap the article body.
-_CONTENT_CLASSES = [
-    "articlebody", "article-body", "article-content",
-    "entry-content", "post-body", "post-content",
-    "story-body", "content-body", "blog-content",
-    "article__body",
-]
-
-_HEX_FRAGMENT = re.compile(r"^[a-fA-F0-9]{16,32}$")
+MAX_REPORT_BYTES = 40 * 1024 * 1024
 
 
-def _get(url: str) -> BeautifulSoup:
-    """GET the page through the guarded client (public hosts only, redirects checked, size capped)."""
-    page = fetch(url, headers=_HEADERS)
-    if page.status >= 400:
-        raise requests.exceptions.HTTPError(f"{page.status} for {page.url}")
-    return BeautifulSoup(page.content, "html.parser")
+class FetchError(Exception):
+    """The report could not be read; the message is for the user."""
 
 
-def _main_text(soup: BeautifulSoup) -> str:
-    """Pick the article body: known content classes, then <article>/<main>, then the densest <div>."""
-    best = ""
-    for cls_name in _CONTENT_CLASSES:
-        el = soup.find(class_=lambda x: x and cls_name in str(x).lower())
-        if el:
-            candidate = el.get_text(separator="\n", strip=True)
-            if len(candidate) > len(best):
-                best = candidate
-    if len(best) < 200:
-        for tag_name in ("article", "main"):
-            el = soup.find(tag_name)
-            if el:
-                candidate = el.get_text(separator="\n", strip=True)
-                if len(candidate) > len(best):
-                    best = candidate
-    if len(best) < 200:
-        for div in soup.find_all("div"):
-            text = div.get_text(separator="\n", strip=True)
-            if len(text) > len(best) and len(text) > 300:
-                html_len = len(str(div))
-                # Skip huge wrapper divs: most of their bytes are markup.
-                if html_len and len(text) / html_len > 0.15:
-                    best = text
-    if len(best) < 200:
-        best = soup.get_text(separator="\n", strip=True)
-    return re.sub(r"\n{3,}", "\n\n", best).strip()
+@dataclass
+class Fetched:
+    document: Document
+    final_url: str
+    sha256: str
+    rendered: bool  # read from the browser-rendered page
 
 
-def _tables(soup: BeautifulSoup) -> str:
-    """IoC tables, one row per line: get_text() alone breaks hashes and filenames across lines."""
-    sections = []
-    for table in soup.find_all("table"):
-        rows = table.find_all("tr")
-        if not rows:
-            continue
-        header = [h.get_text(strip=True) for h in rows[0].find_all(["th", "td"])]
-        data = []
-        for row in rows[1:]:
-            cells = [c.get_text(separator=" ", strip=True) for c in row.find_all(["td", "th"])]
-            if any(cells):
-                data.append(cells)
-        if data:
-            sections.append("\n[TABLE: " + " | ".join(header) + "]\n" + "".join(" | ".join(r) + "\n" for r in data))
-    if sections:
-        logger.info(f"Extracted {len(sections)} structured tables from HTML")
-        return "\n\n[STRUCTURED_TABLES]\n" + "\n".join(sections)
-    return ""
+def sources_dir() -> str:
+    return os.path.join(os.path.dirname(os.path.abspath(config.database.path)), "sources")
 
 
-def reconstruct_hashes(text: str) -> str:
-    """Join MD5/SHA-1/SHA-256 values that a table layout split over two lines."""
-    lines = text.split("\n")
-    out = []
-    i = 0
-    while i < len(lines):
-        line = lines[i].strip()
-        if _HEX_FRAGMENT.match(line) and i + 1 < len(lines):
-            nxt = lines[i + 1].strip()
-            if _HEX_FRAGMENT.match(nxt) and len(line + nxt) in (32, 40, 64):
-                out.append(f"[HASH-{len(line + nxt)}] {line + nxt}")
-                i += 2
-                continue
-        out.append(lines[i])
-        i += 1
-    return "\n".join(out)
-
-
-def extract_text(soup: BeautifulSoup) -> str:
-    """Article text of a parsed page: main content, then its tables, with split hashes rejoined."""
-    for tag in soup(["script", "style", "nav", "footer", "header", "noscript", "aside"]):
-        tag.decompose()
-    return reconstruct_hashes(_main_text(soup) + _tables(soup))
-
-
-def parse_html(content: bytes) -> Tuple[str, BeautifulSoup]:
-    """(text, soup) from raw HTML, the same way a fetched page is read."""
-    soup = BeautifulSoup(content, "html.parser")
-    return extract_text(soup), soup
-
-
-def fetch_article(url: str) -> Tuple[str, BeautifulSoup, bool]:
-    """
-    Fetch a report page. Returns (text, soup, used_playwright).
-    The soup is returned so images can be collected for OCR.
-    """
+def keep_source(content: bytes, ext: str) -> str:
+    """Store the raw report once by content hash; returns the hash."""
+    digest = hashlib.sha256(content).hexdigest()
     try:
-        soup = _get(url)
-        http_failed = False
-    except BlockedURL:
-        raise
-    except requests.exceptions.RequestException as e:
-        logger.warning(f"HTTP fetch failed for {url}: {e} — will try Playwright")
-        soup, http_failed = BeautifulSoup("", "html.parser"), True
+        os.makedirs(sources_dir(), exist_ok=True)
+        path = os.path.join(sources_dir(), f"{digest}.{ext}")
+        if not os.path.exists(path):
+            with open(path, "wb") as f:
+                f.write(content)
+    except OSError as e:
+        logger.warning(f"Could not keep the raw source: {e}")
+    return digest
 
-    text = "" if http_failed else extract_text(soup)
 
-    if http_failed or len(text) < 200:
-        reason = "HTTP failed" if http_failed else f"only {len(text)} chars"
-        logger.info(f"Static fetch insufficient ({reason}), trying Playwright...")
-        try:
-            pw_text = fetch_page_content(url, wait_time=12).get("text", "")
-            if len(pw_text) > len(text):
-                logger.info(f"Playwright got {len(pw_text)} chars (vs {len(text)} static)")
-                return pw_text, soup, True
-        except Exception as e:
-            logger.warning(f"Playwright fallback failed: {e}")
-    return text, soup, False
+def landed_elsewhere(requested: str, final: str) -> bool:
+    """
+    True when a link to a specific page ended on a site's front or section page: the report moved
+    or was taken down and the site sends visitors home instead of answering 404.
+    """
+    req, fin = urlparse(requested), urlparse(final)
+    req_parts = [p for p in req.path.split("/") if p]
+    fin_parts = [p for p in fin.path.split("/") if p]
+    if len(req_parts) < 2 or len(fin_parts) > 1:
+        return False
+    slug = req_parts[-1].lower()
+    return slug not in fin.path.lower()
+
+
+def fetch_report(url: str) -> Fetched:
+    try:
+        page = fetch(url, max_bytes=MAX_REPORT_BYTES, timeout=45)
+    except ConnectionError as e:
+        raise FetchError(f"Could not reach the site: {e}")
+
+    if page.status < 400 and landed_elsewhere(url, page.url):
+        raise FetchError(
+            f"The link redirected to {page.url}, which looks like the site's front page, not the report. "
+            "The report may have moved; find its current address and try that."
+        )
+
+    doc: Optional[Document] = None
+    sha = ""
+    if page.status < 400 and page.content:
+        pdf = is_pdf(page.content, page.content_type)
+        sha = keep_source(page.content, "pdf" if pdf else "html")
+        doc = read_bytes(page.content, page.content_type, page.url)
+        if pdf or article_chars(doc) >= MIN_ARTICLE_CHARS:
+            return Fetched(doc, page.url, sha, rendered=False)
+        logger.info(f"Static page has {article_chars(doc)} article chars; rendering it in a browser")
+    elif page.status in (404, 410):
+        raise FetchError(f"The site answered {page.status}: the report is not at this address")
+    else:
+        logger.info(f"Static fetch got HTTP {page.status}; rendering the page in a browser")
+
+    html = render_html(url)
+    if html:
+        rendered = read_html(html.encode("utf-8"), url, reader="browser+trafilatura")
+        if doc is None or article_chars(rendered) > article_chars(doc):
+            return Fetched(rendered, url, keep_source(html.encode("utf-8"), "html"), rendered=True)
+    if doc is not None and doc.text:
+        return Fetched(doc, page.url, sha, rendered=False)
+    raise FetchError(f"Could not read the page (HTTP {page.status}). It may need a login or block automated access.")

@@ -51,8 +51,9 @@ def test_fixture_reads_like_a_fetched_page(tmp_path, monkeypatch):
 
     (tmp_path / "manifest.json").write_text(json.dumps({"synthetic-injection": {
         "url": "fixture:injection.html", "file": "synthetic-injection.html", "sha256": hashlib.sha256(body).hexdigest()}}))
-    text = _source_for("synthetic-injection").text
-    assert "rundll32.exe" in text and "[TABLE: Type | Value]" in text
+    doc = _source_for("synthetic-injection").document
+    assert "rundll32.exe" in doc.text
+    assert any(b.kind == "table" and b.text.startswith("Type | Value") for b in doc.blocks)
 
 
 def test_renamed_technique_ids_count():

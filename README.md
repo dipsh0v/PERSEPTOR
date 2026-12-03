@@ -13,7 +13,7 @@
 
 ---
 
-Give PERSEPTOR a report URL or a PDF. It reads the report (tables, split hashes and, optionally, text inside images), asks the model you choose to pull out the attack chain, and writes detections for it. Every draft is then compared with the 3,782 rules in SigmaHQ by detection logic, not by title, so you can tell a new detection from one the community already maintains.
+Give PERSEPTOR a report URL or a PDF. It reads the report (the article without the page around it, tables, indicators wherever they sit on the page and, optionally, text inside figures), asks the model you choose to pull out the attack chain, and writes detections for it. Every draft is then compared with the 3,782 rules in SigmaHQ by detection logic, not by title, so you can tell a new detection from one the community already maintains.
 
 It runs on your machine with your own OpenAI, Anthropic or Google key.
 
@@ -93,7 +93,14 @@ npm install
 npm start                          # http://localhost:3000, /api is proxied to :5000
 ```
 
-Without Playwright, pages are read from their static HTML. Without an OCR engine, images are skipped.
+### How reports are read
+
+- **Download:** only public hosts, on every redirect, and the connection goes to the address that was checked (no DNS rebinding). A link that redirects to the site's front page is refused instead of being analyzed as if it were the report.
+- **HTML:** the article body via trafilatura, so menus, footers and related posts don't reach the model. Lines elsewhere on the page that hold an indicator (hash, IP, CVE, URL, defanged value) are added in a separate block, so cleaning the page never loses an IoC.
+- **PDF:** text and tables via pdfplumber. Values that wrap inside narrow table columns are joined back together. Scanned pages are read with OCR if an OCR engine is installed.
+- **Figures:** only images inside the article and large enough to hold text. `READ_IMAGES=ocr` (default) uses local OCR, `model` lets the run's model read them (one call per figure, at most 6), `off` skips them.
+- **JavaScript-only pages:** rendered in headless Chromium when the static page has no article text. Without Playwright's browser (`uv run playwright install chromium`), such pages can't be read.
+- The raw bytes of every report are kept under `data/sources/<sha256>`, so a report can be read again.
 
 ## Using it
 
@@ -125,6 +132,7 @@ Settings come from environment variables or `.env` in the project root. All of t
 | `DATABASE_PATH` | `./data/perseptor.db` | SQLite |
 | `SIGMA_INDEX_PATH` | next to the database | Cached corpus index |
 | `MODEL_LIST_TTL` | `21600` | Seconds to cache provider model lists |
+| `READ_IMAGES` | `ocr` | Text in figures: `ocr`, `model` (costs a call per figure) or `off` |
 | `TESSERACT_CMD` | found on `PATH` | Path to the tesseract binary |
 | `LOG_LEVEL` / `LOG_FORMAT` / `LOG_FILE_PATH` | `INFO` / `json` / none | |
 
@@ -185,7 +193,9 @@ api/
   app.py                 FastAPI app setup (python api/app.py runs it with uvicorn)
   routes/                analysis and jobs, library, lab, session, system
 modules/
-  pipeline/              analysis.py (one run, as progress events), fetch.py (reading pages)
+  pipeline/              analysis.py (one run, as progress events), fetch.py (downloading a report)
+  reading/               Document model, HTML, PDF, figures, headless browser
+  net.py                 guarded HTTP client (public hosts only, pinned address)
   sigma_matcher.py       SigmaHQ index, draft matching, community picks
   sigma_generator.py     IoC-based Sigma rules
   mitre_mapping.py       keyword → ATT&CK mapper

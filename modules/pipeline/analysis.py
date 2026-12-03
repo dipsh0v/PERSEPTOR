@@ -5,7 +5,7 @@ A run is a generator of progress events ({stage, progress, message, data?}).
 Only the first step differs by source: `acquire_url` / `acquire_pdf` read the
 report and hand back a `Source`; everything after that is the same.
 
-    source = yield from acquire_url(url)        # or acquire_pdf(...)
+    source = yield from acquire_url(url, engine)    # or acquire_pdf(...)
     yield from analyze(source, engine, corpus_dir)
 
 The HTTP layer runs this as a job (modules/jobs.py) and streams the events; nothing here knows about HTTP.
@@ -29,18 +29,13 @@ from modules.ai_engine import (
     summarize_threat_report,
     translate_to_siem,
 )
-from modules.content_fetcher import (
-    extract_image_urls_static,
-    extract_text_from_images,
-    extract_text_from_pdf_bytes,
-    get_dynamic_image_urls,
-    ocr_available,
-)
 from modules.database import ReportRepository, TokenUsageRepository
 from modules.llm import Engine
 from modules.logging_config import get_logger
 from modules.mitre_mapping import get_mitre_tags, get_tactic_summary, map_iocs_to_mitre
-from modules.pipeline.fetch import fetch_article
+from modules.pipeline.fetch import FetchError, fetch_report, keep_source
+from modules.reading import Block, Document, read_pdf
+from modules.reading.images import image_mode, ocr_available, read_images
 from modules.security import sanitize_for_json
 from modules.sigma_generator import generate_sigma_rules_for_analysis, sigma_rules_to_yaml
 from modules.sigma_matcher import flatten_matches, match_report
@@ -64,9 +59,19 @@ class Cancelled(Exception):
 
 @dataclass
 class Source:
+    """A report as read. Give a Document, or just text (tests, older callers)."""
+
     label: str  # the URL, or pdf://<filename>
-    text: str  # article text (no OCR)
+    text: str = ""  # article text (no OCR); filled from the document when one is given
     ocr_text: str = ""
+    document: Optional[Document] = None
+    final_url: str = ""  # after redirects
+    sha256: str = ""  # of the raw bytes, kept under data/sources
+
+    def __post_init__(self):
+        if self.document is None:
+            self.document = Document(blocks=[Block("paragraph", self.text)], source=self.label)
+        self.text = self.document.text
 
     @property
     def combined(self) -> str:
@@ -83,51 +88,60 @@ def event(stage: str, progress: int, message: str, data=None) -> Event:
 # ─── Step 1: read the report ──────────────────────────────────────────────
 
 
-def acquire_url(url: str) -> Generator[Event, None, Source]:
+def acquire_url(url: str, engine: Optional[Engine] = None) -> Generator[Event, None, Source]:
     yield event("fetching", 5, "Fetching URL content...")
     try:
-        text, soup, used_playwright = fetch_article(url)
+        got = fetch_report(url)
+    except FetchError as e:
+        raise SourceError(str(e))
     except Exception as e:
         raise SourceError(f"Error fetching URL: {e}")
-    yield event("fetched", 10, f"Fetched {len(text)} chars via {'Playwright (JS-rendered)' if used_playwright else 'static HTML'}")
+    doc = got.document
+    how = "rendered in a browser" if got.rendered else ("PDF" if doc.reader.startswith("pdf") else "static HTML")
+    yield event("fetched", 10, f"Read {len(doc.text):,} chars ({how}, {len(doc.blocks)} blocks)")
 
     ocr_text = ""
-    if ocr_available():
-        yield event("ocr", 12, "Extracting images and running OCR...")
+    mode = image_mode()
+    if doc.images and (mode == "model" or (mode == "ocr" and ocr_available())):
+        yield event("ocr", 12, f"Reading {len(doc.images)} figures ({'model' if mode == 'model' else 'OCR'})...")
         try:
-            images = list(set(extract_image_urls_static(soup, url) + get_dynamic_image_urls(url)))
-            if images:
-                ocr_text = extract_text_from_images(images)
+            ocr_text = read_images(doc.images, engine, mode)
         except Exception as e:
-            logger.error(f"OCR error: {e}")
+            logger.error(f"Reading figures failed: {e}")
 
-    source = Source(label=url, text=text, ocr_text=ocr_text)
+    source = Source(label=url, document=doc, ocr_text=ocr_text, final_url=got.final_url, sha256=got.sha256)
     if len(source.combined.strip()) < MIN_TEXT_CHARS:
         raise SourceError(
             f"Could not extract sufficient text from URL ({len(source.combined.strip())} chars). "
-            "The page may require JavaScript rendering or may be blocking automated access."
+            "The page may require a login or may be blocking automated access."
         )
-    if ocr_available():
-        yield event("ocr_done", 20, f"OCR complete ({len(ocr_text)} chars from images)")
+    if ocr_text:
+        yield event("ocr_done", 20, f"Figures read ({len(ocr_text):,} chars of text)")
+    elif mode == "off":
+        yield event("ocr_done", 20, "Figures skipped (READ_IMAGES=off)")
+    elif not doc.images:
+        yield event("ocr_done", 20, "No figures in the article")
     else:
-        yield event("ocr_done", 20, "No OCR engine installed; images skipped")
+        yield event("ocr_done", 20, "No OCR engine installed; figures skipped")
     return source
 
 
 def acquire_pdf(pdf_bytes: bytes, filename: str) -> Generator[Event, None, Source]:
     yield event("fetching", 5, f"Extracting text from PDF: {filename}...")
     try:
-        text = extract_text_from_pdf_bytes(pdf_bytes)
+        doc = read_pdf(pdf_bytes, filename)
     except Exception as e:
         raise SourceError(f"Error reading PDF: {e}")
-    if not text or len(text.strip()) < MIN_TEXT_CHARS:
+    if len(doc.text.strip()) < MIN_TEXT_CHARS:
         raise SourceError(
-            f"Could not extract sufficient text from PDF ({len((text or '').strip())} chars). "
-            "The PDF may be image-based or contain very little text."
+            f"Could not extract sufficient text from PDF ({len(doc.text.strip())} chars). "
+            "The PDF may be scanned images; install an OCR engine to read those."
         )
-    yield event("fetched", 15, f"Extracted {len(text)} chars from PDF")
-    yield event("ocr_done", 20, "PDF text extraction complete")
-    return Source(label=f"pdf://{filename}", text=text)
+    sha = keep_source(pdf_bytes, "pdf")
+    tables = sum(1 for b in doc.blocks if b.kind == "table")
+    yield event("fetched", 15, f"Read {len(doc.text):,} chars from the PDF ({tables} tables)")
+    yield event("ocr_done", 20, "PDF read")
+    return Source(label=f"pdf://{filename}", document=doc, sha256=sha)
 
 
 # ─── Steps 2–6: analyze ───────────────────────────────────────────────────
@@ -358,6 +372,9 @@ def _save(source: Source, engine: Engine, result: dict) -> Optional[str]:
             "provider": engine.provider,
             "model": engine.model,
             "source_text": source.combined,
+            "source_sha256": source.sha256,
+            "source_final_url": source.final_url,
+            "source_reader": source.document.reader,
             **result,
         })
         logger.info(f"Saved report {report_id} ({source.label})")

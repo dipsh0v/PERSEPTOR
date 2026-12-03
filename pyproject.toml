@@ -10,12 +10,19 @@ dependencies = [
     "fastapi==0.163.2",
     "uvicorn>=0.54,<0.55",
     "python-multipart==0.0.34",
-    # Fetching reports
-    "requests>=2.32",
+    # Reading reports: the article body (trafilatura), indicator lines around it (beautifulsoup4),
+    # PDF text and tables (pdfplumber, pypdfium2 for scanned pages), JavaScript-only pages (playwright).
+    # Pinned to releases at least two weeks old. PyMuPDF is left out: its AGPL license does not fit MIT.
+    "trafilatura==2.3.1",
     "beautifulsoup4>=4.12",
+    "pdfplumber==0.11.10",
+    "pypdfium2==5.15.2",
     "playwright>=1.48",
-    "pypdf>=5.0",
     "pillow>=11.0",
+    "urllib3>=2.5",
+    "certifi",
+    # Model lists (plain HTTP to provider APIs)
+    "requests>=2.32",
     # Model providers
     "openai>=2.0",
     "anthropic>=0.60",
@@ -40,6 +47,8 @@ dev = [
 
 [tool.uv]
 package = false
+# Transitive packages held to releases at least two weeks old.
+constraint-dependencies = ["justext<4", "lxml<6.2"]
 
 [tool.ruff]
 line-length = 140

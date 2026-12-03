@@ -28,7 +28,7 @@ techniques:
   - id: T1027
     evidence: XOR-obfuscated module names
   - id: T1564
-    evidence: hide connections from ss by manipulating Netlink socket responses
+    evidence: from the ss utility by manipulating netlink socket responses
     optional: true
   - id: T1037
     evidence: load_lkm.sh boot script ... Boot-time persistence loader
@@ -37,7 +37,7 @@ techniques:
     evidence: Stealth enhancements - ICMP randomization, /proc/modules, kprobe hiding, log cleanup
     optional: true
   - id: T1620
-    evidence: VoidLink's loader hides already-running fileless implants
+    evidence: memfd ... a telltale sign of fileless implants
     optional: true
 
 tools_or_malware: [VoidLink]

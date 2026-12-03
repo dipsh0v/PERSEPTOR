@@ -1,7 +1,8 @@
-"""Outbound requests only reach public hosts, on every hop."""
+"""Outbound requests only reach public hosts, on every hop, at the address that was checked."""
+
+import socket
 
 import pytest
-import requests
 
 from modules import net
 from modules.net import BlockedURL, check_url, fetch
@@ -34,42 +35,74 @@ def test_public_ip_allowed():
 
 class _Resp:
     def __init__(self, status, headers=None, body=b""):
-        self.status_code = status
-        self.headers = requests.structures.CaseInsensitiveDict(headers or {})
+        self.status = status
+        self.headers = headers or {}
         self._body = body
 
-    @property
-    def is_redirect(self):
-        return self.status_code in (301, 302, 303, 307, 308)
-
-    def iter_content(self, n):
+    def stream(self, n):
         yield self._body
 
-    def close(self):
+    def release_conn(self):
         pass
 
 
-def test_redirect_to_internal_address_is_blocked(monkeypatch):
+def _serve(monkeypatch, answer):
+    """Replace the network: `answer(url, ip)` returns a _Resp. Returns the list of (url, ip) requested."""
     calls = []
 
-    def fake_request(self, method, url, **kw):
-        calls.append(url)
-        return _Resp(302, {"Location": "http://169.254.169.254/latest/meta-data/"})
+    def fake(method, url, host, ip, headers, timeout):
+        calls.append((url, ip))
+        return answer(url, ip)
 
-    monkeypatch.setattr(requests.Session, "request", fake_request)
+    monkeypatch.setattr(net, "_request", fake)
+    return calls
+
+
+def test_redirect_to_internal_address_is_blocked(monkeypatch):
+    calls = _serve(monkeypatch, lambda url, ip: _Resp(302, {"Location": "http://169.254.169.254/latest/meta-data/"}))
     with pytest.raises(BlockedURL):
         fetch("http://8.8.8.8/report")
-    assert calls == ["http://8.8.8.8/report"]  # the internal hop was never requested
+    assert [u for u, _ in calls] == ["http://8.8.8.8/report"]  # the internal hop was never requested
+
+
+def test_connection_goes_to_the_checked_address(monkeypatch):
+    """DNS rebinding: a second lookup would say 127.0.0.1, but no second lookup is made."""
+    answers = iter([[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]])
+
+    def lookup(host, port, **kw):
+        try:
+            return next(answers)
+        except StopIteration:
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", lookup)
+    calls = _serve(monkeypatch, lambda url, ip: _Resp(200, {"Content-Type": "text/html"}, b"<p>ok</p>"))
+    page = fetch("https://reports.example/a")
+    assert calls == [("https://reports.example/a", "93.184.216.34")]
+    assert page.content == b"<p>ok</p>" and page.content_type == "text/html"
+
+
+def test_redirects_are_recorded(monkeypatch):
+    hops = {"http://8.8.8.8/a": _Resp(301, {"Location": "/b"}), "http://8.8.8.8/b": _Resp(200, {}, b"done")}
+    _serve(monkeypatch, lambda url, ip: hops[url])
+    page = fetch("http://8.8.8.8/a")
+    assert page.url == "http://8.8.8.8/b" and page.redirects == ["http://8.8.8.8/a"]
 
 
 def test_oversized_response_is_cut(monkeypatch):
-    monkeypatch.setattr(requests.Session, "request", lambda self, m, u, **kw: _Resp(200, {}, b"x" * 2048))
+    _serve(monkeypatch, lambda url, ip: _Resp(200, {}, b"x" * 2048))
+    with pytest.raises(BlockedURL):
+        fetch("http://8.8.8.8/big", max_bytes=1024)
+
+
+def test_declared_size_is_checked_before_reading(monkeypatch):
+    _serve(monkeypatch, lambda url, ip: _Resp(200, {"Content-Length": str(50 * 1024 * 1024)}))
     with pytest.raises(BlockedURL):
         fetch("http://8.8.8.8/big", max_bytes=1024)
 
 
 def test_redirect_loop_stops(monkeypatch):
-    monkeypatch.setattr(requests.Session, "request", lambda self, m, u, **kw: _Resp(302, {"Location": "http://8.8.8.8/again"}))
+    _serve(monkeypatch, lambda url, ip: _Resp(302, {"Location": "http://8.8.8.8/again"}))
     with pytest.raises(BlockedURL):
         fetch("http://8.8.8.8/start")
     assert net.MAX_REDIRECTS == 5

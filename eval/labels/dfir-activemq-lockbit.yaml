@@ -49,7 +49,7 @@ techniques:
   - id: T1069.002
     evidence: the threat actor correctly queried the domain administrator group
   - id: T1049
-    evidence: ran the command netstat, which displays active connections
+    evidence: The threat actor also ran the command ... which displays active connections
     optional: true
   - id: T1569.002
     evidence: The threat actor used Metasploit to execute remote services across several hosts

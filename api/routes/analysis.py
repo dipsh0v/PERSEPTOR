@@ -28,7 +28,7 @@ def analyze_url_stream(data: dict, request: Request):
         engine = engine_from(data, session_token(request))
     except ValueError as e:
         fail(400, str(e))
-    return job_stream(jobs.start(url, pipeline.acquire_url(url), engine, SIGMA_CORPUS_DIR))
+    return job_stream(jobs.start(url, pipeline.acquire_url(url, engine), engine, SIGMA_CORPUS_DIR))
 
 
 @router.post("/api/analyze/pdf/stream", dependencies=[Depends(rate_limit("analysis"))])

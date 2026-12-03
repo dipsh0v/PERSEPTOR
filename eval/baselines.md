@@ -75,3 +75,24 @@ Against Phase 0 (one run each, so single-report swings are partly the model's ow
 - Unchanged, still for Phase 2/3: defanged domains dropped (macOS ClickFix recall 0.18).
 - Output tokens by step: Sigma drafts 179k, lab tests 131k, hunting 106k, extraction 89k, SIEM 70k,
   summary 22k.
+
+## 2026-12-03 · Phase 2 reading · no model calls
+
+`eval/evaluate.py read`: how much of what the labels need reaches the text, before any model sees it.
+`iocs` is the share of labeled indicators in the text (the ceiling for extraction), `evidence` the
+share of labeled technique quotes, `chars` what the models are sent.
+
+| reader | iocs | evidence | chars (mean) | worst report |
+|---|---|---|---|---|
+| Phase 0/1 (class heuristics, pypdf) | 0.996 | 1.00 | 28,087 | cisa-interlock-pdf 0.95: three values wrapped inside table cells |
+| Phase 2 (trafilatura + indicator lines, pdfplumber) | **1.00** | **1.00** | **25,079** (−11%) | none |
+
+- Pages lose their menus, footers and related posts: cisa-safepay 52.6k → 39.0k chars, eset-fishmedley
+  30.6k → 22.0k, unit42-ai-intrusion 9.4k → 6.8k.
+- trafilatura alone dropped indicators (CISA's CVE list as link-heavy, ASEC's IoC widget as page
+  chrome; its markdown output also escaped `[.]`). Lines outside the article that hold an indicator
+  are now kept in their own block, which brings recall back to 1.00.
+- PDF tables are read as tables; values wrapped onto their own row ("advanced_port_sc" / "anner.exe",
+  a hash cut before its last character) are joined.
+- Six technique quotes in the labels were paraphrased and are now verbatim; the scorer ignores
+  curly quotes and dashes.

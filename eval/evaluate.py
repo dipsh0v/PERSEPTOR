@@ -5,6 +5,7 @@ Measure PERSEPTOR on a fixed set of reports.
     uv run python eval/evaluate.py snapshot              # download approved reports once
     uv run python eval/evaluate.py run --provider anthropic --model claude-haiku-5-5
     uv run python eval/evaluate.py score eval/results/<run>
+    uv run python eval/evaluate.py read                  # how well each report is read (no model calls)
 
 `run` needs a key in PERSEPTOR_EVAL_KEY and costs model credits; it prints an estimate first and
 asks for confirmation. It reads only the snapshots (no network) and writes to its own database,
@@ -87,16 +88,16 @@ def snapshot(args):
 
 
 def _source_for(report_id: str):
-    from modules.content_fetcher import extract_text_from_pdf_bytes
     from modules.pipeline.analysis import Source
-    from modules.pipeline.fetch import parse_html
+    from modules.reading import read_bytes
 
     entry = _manifest()[report_id]
     body = open(os.path.join(SOURCES, entry["file"]), "rb").read()
     if hashlib.sha256(body).hexdigest() != entry["sha256"]:
         raise SystemExit(f"{report_id}: snapshot changed on disk; run `snapshot --refresh`")
-    text = extract_text_from_pdf_bytes(body) if entry["file"].endswith(".pdf") else parse_html(body)[0]
-    return Source(label=entry["url"], text=text)
+    ctype = "application/pdf" if entry["file"].endswith(".pdf") else "text/html"
+    source = entry.get("final_url") or entry["url"]
+    return Source(label=entry["url"], document=read_bytes(body, ctype, source if not source.startswith("fixture:") else ""))
 
 
 def run(args):
@@ -153,6 +154,62 @@ def _given(source):
     """An acquire step for a report already on disk."""
     return source
     yield  # makes this a generator
+
+
+# ─── read ─────────────────────────────────────────────────────────────────
+
+
+def _flat(text: str) -> str:
+    """Refanged, lowercased, whitespace collapsed: how indicators and quotes are looked for in text."""
+    text = text.translate(_TYPOGRAPHIC)
+    return re.sub(r"\s+", " ", _norm(text))
+
+
+_TYPOGRAPHIC = str.maketrans({
+    "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"',  # curly quotes
+    "\u2013": "-", "\u2014": "-", "\u00a0": " ",  # en and em dash, no-break space
+})
+
+
+def read(args):
+    """
+    Reading quality, before any model sees the text:
+      iocs      share of the labeled indicators that appear in the text (the ceiling for extraction)
+      evidence  share of the labeled technique evidence quotes that appear in the text
+      chars     length of the text the models get
+    """
+    rows = []
+    for r in _reports():
+        if r["id"] not in _manifest() or (args.only and r["id"] not in args.only):
+            continue
+        label_path = os.path.join(LABELS, f"{r['id']}.yaml")
+        label = yaml.safe_load(open(label_path, encoding="utf-8")) if os.path.exists(label_path) else {}
+        started = time.time()
+        source = _source_for(r["id"])
+        seconds = time.time() - started
+        text = _flat(source.text + "\n" + (source.ocr_text or ""))
+        iocs = [_flat(v) for vals in (label.get("iocs") or {}).values() for v in vals]
+        missing = [v for v in iocs if v not in text]
+        quotes = [_flat(t["evidence"]) for t in label.get("techniques") or [] if isinstance(t, dict) and t.get("evidence")]
+        # A quote may join fragments with "..."; each fragment has to be in the text.
+        lost = [q for q in quotes if any(part.strip() not in text for part in q.split("...") if part.strip())]
+        rows.append({
+            "id": r["id"], "chars": len(source.text), "seconds": round(seconds, 2),
+            "iocs": 1 - len(missing) / len(iocs) if iocs else 1.0, "n_iocs": len(iocs), "missing": missing,
+            "evidence": 1 - len(lost) / len(quotes) if quotes else None, "n_quotes": len(quotes), "lost": lost,
+        })
+    print(f"\n{'report':<24} {'iocs':>6} {'evid.':>6} {'chars':>8} {'sec':>6}  missing")
+    for row in rows:
+        ev = f"{row['evidence']:.2f}" if row["evidence"] is not None else "  -"
+        miss = ", ".join(m[:40] for m in row["missing"][:4]) + (" …" if len(row["missing"]) > 4 else "")
+        print(f"{row['id']:<24} {row['iocs']:>6.2f} {ev:>6} {row['chars']:>8,} {row['seconds']:>6}  {miss}")
+    with_ev = [row["evidence"] for row in rows if row["evidence"] is not None]
+    print(f"{'mean':<24} {sum(row['iocs'] for row in rows) / len(rows):>6.2f} "
+          f"{(f'{sum(with_ev) / len(with_ev):.2f}' if with_ev else '-'):>6} {sum(row['chars'] for row in rows) // len(rows):>8,}")
+    if args.verbose:
+        for row in rows:
+            for q in row["lost"]:
+                print(f"  {row['id']}: evidence not in text: {q[:100]}")
 
 
 # ─── score ────────────────────────────────────────────────────────────────
@@ -287,8 +344,11 @@ def main():
     r.add_argument("--budget", type=float, default=0.15, help="most one report may cost, in USD (0 = no limit)")
     c = sub.add_parser("score")
     c.add_argument("run_dir")
+    rd = sub.add_parser("read")
+    rd.add_argument("--only", nargs="*")
+    rd.add_argument("--verbose", action="store_true")
     args = ap.parse_args()
-    {"snapshot": snapshot, "run": run, "score": score}[args.cmd](args)
+    {"snapshot": snapshot, "run": run, "score": score, "read": read}[args.cmd](args)
 
 
 if __name__ == "__main__":

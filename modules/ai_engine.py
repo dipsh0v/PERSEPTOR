@@ -8,6 +8,7 @@ the prompts describe the task only. Results are cached in memory per full input 
 import re
 from datetime import datetime
 
+from modules.indicators import refang
 from modules.llm import Engine, run
 from modules.llm.schemas import AtomicTests, Extraction, HuntingQueries, SiemQueries, SigmaDrafts
 from modules.logging_config import get_logger
@@ -76,9 +77,10 @@ def extract_iocs_ttps(text: str, engine: Engine) -> dict:
 def _drop_unsupported(data: dict, text: str) -> None:
     """
     Remove actors, tools, hashes, domains, IPs and URLs that do not appear in the source text.
-    Known limit: values the report wrote defanged (example[.]com) are compared refanged and dropped.
+    The model refangs indicators (example[.]com becomes example.com), so they are looked for in the
+    refanged text too.
     """
-    low = text.lower()
+    low = text.lower() + "\n" + refang(text).lower()
     removed = []
 
     def keep(kind, values, present):
@@ -99,7 +101,7 @@ def _drop_unsupported(data: dict, text: str) -> None:
     ioc = data["indicators_of_compromise"]
     ioc["file_hashes"] = keep("hash", ioc.get("file_hashes", []), lambda s: s.lower() in low)
     ioc["domains"] = keep("domain", ioc.get("domains", []), lambda s: s.lower() in low)
-    ioc["ips"] = keep("ip", ioc.get("ips", []), lambda s: s in text or s.replace(".", "[.]") in text)
+    ioc["ips"] = keep("ip", ioc.get("ips", []), lambda s: s in low)
     ioc["urls"] = keep(
         "url", ioc.get("urls", []),
         lambda s: s.lower() in low or s.replace("http://", "").replace("https://", "").split("/")[0].lower() in low,

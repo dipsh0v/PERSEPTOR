@@ -13,7 +13,7 @@ run's Ledger with its tokens, cost and time; failures raise LLMError with a reas
 import asyncio
 import os
 import time
-from typing import Optional, Type, TypeVar
+from typing import Any, Optional, Sequence, Type, TypeVar, Union
 
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 
@@ -27,6 +27,7 @@ from modules.logging_config import get_logger  # noqa: E402
 logger = get_logger("llm")
 
 T = TypeVar("T")
+Prompt = Union[str, Sequence[Any]]  # text, or text with images (pydantic_ai BinaryContent)
 
 MAX_OUTPUT_TOKENS = 32000  # thinking included; enough that thinking doesn't crowd out the answer
 # Small local models can loop until the limit; a lower cap makes that fail in minutes, not a quarter hour.
@@ -121,7 +122,7 @@ RETRY_REASONS = ("connection", "rate_limit")
 RETRY_DELAYS_S = (3, 10)
 
 
-async def run_async(engine: Engine, step: str, output_type: Type[T], instructions: str, prompt: str, **kwargs) -> T:
+async def run_async(engine: Engine, step: str, output_type: Type[T], instructions: str, prompt: Prompt, **kwargs) -> T:
     """One model step, retried after a dropped connection or a rate limit. Every attempt is in the ledger."""
     for delay in RETRY_DELAYS_S:
         try:
@@ -139,7 +140,7 @@ async def _attempt(
     step: str,
     output_type: Type[T],
     instructions: str,
-    prompt: str,
+    prompt: Prompt,
     effort: str = "low",
     fast: bool = False,
     max_tokens: int = MAX_OUTPUT_TOKENS,
@@ -193,6 +194,6 @@ async def _attempt(
     return result.output
 
 
-def run(engine: Engine, step: str, output_type: Type[T], instructions: str, prompt: str, **kwargs) -> T:
+def run(engine: Engine, step: str, output_type: Type[T], instructions: str, prompt: Prompt, **kwargs) -> T:
     """Synchronous wrapper for worker threads (each call gets its own event loop)."""
     return asyncio.run(run_async(engine, step, output_type, instructions, prompt, **kwargs))

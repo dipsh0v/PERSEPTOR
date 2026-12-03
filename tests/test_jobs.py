@@ -45,7 +45,7 @@ def _given(source):
 
 
 def test_stream_rejoin_and_history(client, fake_models, monkeypatch):
-    monkeypatch.setattr(pipeline, "acquire_url", lambda url: _given(pipeline.Source(label=url, text=REPORT)))
+    monkeypatch.setattr(pipeline, "acquire_url", lambda url, engine=None: _given(pipeline.Source(label=url, text=REPORT)))
     res = client.post("/api/analyze/stream", json={"url": "https://example.com/r", "api_key": "sk-test-0000000000000000"})
     assert res.status_code == 200
     events = _events(res.text)
