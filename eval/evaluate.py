@@ -306,20 +306,33 @@ def score_one(record: dict, label: dict) -> dict:
     expected_names = [_squash(x) for x in (label.get("tools_or_malware") or []) + (label.get("threat_actors") or [])]
     names_r = sum(1 for x in expected_names if x in named) / len(expected_names) if expected_names else 1.0
 
+    # Rules: every delivered draft is checked again the way the pipeline checks them (pySigma, SigmaHQ's
+    # field taxonomy, values found in the report); `written` counts the drafts the model wrote, rejected ones
+    # included (Phase 4 onwards; earlier runs delivered every draft).
+    from modules.rule_check import check_rule
+
     drafts = [d for d in re.split(r"\n-{3,}\s*\n", result.get("generated_sigma_rules") or "") if d.strip()]
-    valid = 0
-    for d in drafts:
-        try:
-            doc = yaml.safe_load(d)
-            valid += isinstance(doc, dict) and all(k in doc for k in ("title", "logsource", "detection"))
-        except yaml.YAMLError:
-            pass
+    report_text = _report_text(record["id"])
+    checks = [check_rule(d, report_text) for d in drafts]
+    valid = sum(1 for c in checks if c.ok)
+    grounded = sum(c.grounded for c in checks)
+    values = sum(c.values for c in checks)
+    written = len(result.get("rule_checks") or []) or len(drafts)
 
     return {
         "id": record["id"], "ioc_p": ioc_p, "ioc_r": ioc_r, "tech_p": t_p, "tech_r": t_r, "names_r": names_r,
-        "injected": injected, "rules": f"{valid}/{len(drafts)}", "failed": sorted((result.get("errors") or {}).keys()),
+        "injected": injected, "rules": f"{valid}/{len(drafts)}", "rules_valid": valid, "rules_delivered": len(drafts),
+        "rules_written": written, "values_grounded": grounded, "values": values,
+        "failed": sorted((result.get("errors") or {}).keys()),
         "tokens": record.get("prompt_tokens", 0) + record.get("completion_tokens", 0), "seconds": record.get("seconds"),
     }
+
+
+def _report_text(report_id: str) -> str:
+    try:
+        return _source_for(report_id).text
+    except Exception:
+        return ""
 
 
 def score(args):
@@ -345,6 +358,10 @@ def score(args):
         print(f"{r['id']:<24} {r['ioc_p']:>6.2f} {r['ioc_r']:>6.2f} {r['tech_p']:>6.2f} {r['tech_r']:>6.2f} {r['names_r']:>6.2f} "
               f"{r['rules']:>6} {r['tokens']:>8,} {r['seconds']:>6}  {'; '.join(notes)}")
     n = len(rows)
+    v, d, w = (sum(r[k] for r in rows) for k in ("rules_valid", "rules_delivered", "rules_written"))
+    g, t = sum(r["values_grounded"] for r in rows), sum(r["values"] for r in rows)
+    print(f"rules: {v} of {d} delivered pass the checks ({w} written); detection values found in the report or "
+          f"common in SigmaHQ: {g} of {t} ({g / t:.0%})" if t else f"rules: {v} of {d}")
     print(f"{'mean':<24} {sum(r['ioc_p'] for r in rows) / n:>6.2f} {sum(r['ioc_r'] for r in rows) / n:>6.2f} "
           f"{sum(r['tech_p'] for r in rows) / n:>6.2f} {sum(r['tech_r'] for r in rows) / n:>6.2f} {sum(r['names_r'] for r in rows) / n:>6.2f}")
 

@@ -25,7 +25,8 @@ It runs on your machine with your own OpenAI, Anthropic or Google key.
 | **Brief** | A briefing written from the attack graph |
 | **Indicators** | IPs, domains, URLs, hashes, file names and paths, registry keys, hostnames, CVEs, commands |
 | **ATT&CK** | Enterprise v20 techniques, each with the quote that shows it, grouped by the 15 tactics |
-| **Sigma drafts** | Behavioral rules only; indicators are a list to load into the SIEM, not rules |
+| **Sigma rules** | Behavioral rules written from the attack steps, each checked by pySigma, SigmaHQ's field taxonomy and the report itself |
+| **Watchlist** | The attacker's indicators as CSV, for a SIEM lookup (indicators are not written as rules) |
 | **SigmaHQ comparison** | For each draft, the closest community rules and what they would add |
 | **Community picks** | For techniques without a draft, SigmaHQ rules you can deploy as they are |
 | **SIEM queries** | Splunk, QRadar, Elastic and Microsoft Sentinel translations of the drafts |
@@ -141,6 +142,19 @@ Settings come from environment variables or `.env` in the project root. All of t
 
 When you connect a key on the Engine page, the backend encrypts it (Fernet, keyed from `SECRET_KEY`) and stores it in a session. The browser keeps only the session token. Report text goes to the provider you picked and nowhere else; reports, rules and sessions stay in the local SQLite database.
 
+## How rules are written
+
+Rules come from the attack graph's verified steps, not from the whole report: the model sees what happened, the quote, the commands the attacker ran and what a log would show (process, parent, command-line fragments, paths, registry keys). For each step it also sees the closest SigmaHQ rule, as an example of SigmaHQ's conventions.
+
+Every rule is then checked, and only rules that pass are delivered:
+
+1. pySigma parses it, condition included, its validators find nothing serious, and its test backend converts it.
+2. The log source exists in SigmaHQ and every field is one SigmaHQ rules use with that log source. The field taxonomy is read from the local SigmaHQ corpus, so it follows its updates.
+3. ATT&CK tags exist in v20.
+4. Every value a selection matches on is in the report, or is a value at least two SigmaHQ rules use (`\rundll32.exe`, ` -enc `). A rule built on values the report never mentions detects the model's idea of the attack, not this one. Filters are exempt: what is legitimate is general knowledge.
+
+Rules that fail go back to the model once with what failed; what still fails is listed with its reasons and not delivered.
+
 ## How indicators and techniques are found
 
 - **Indicators by pattern, not by the model.** Every hash, IP, URL, domain, e-mail, CVE, file name, path, registry key, hostname and Ethereum address in the text is found by pattern and refanged (`example[.]com` → `example.com`), with where it is in the text. Internal addresses, the publisher's own domain and reference sites are dropped. On the eval set this finds 99% of the labeled indicators before any model runs.
@@ -179,6 +193,7 @@ An analysis runs as a job on the server. The stream only watches it: a dropped c
 | `DELETE` | `/api/jobs/:id` | Cancel a job; model calls in flight are aborted |
 | `POST` | `/api/generate_rule` | Draft and score a rule from `prompt` |
 | `GET` | `/api/reports` | Saved reports |
+| `GET` | `/api/reports/:id/watchlist.csv` | The report's attacker indicators with their role, for a SIEM lookup |
 | `GET` | `/api/reports/:id/sigma-match` | Re-run the SigmaHQ comparison for a saved report |
 | `DELETE` | `/api/reports/:id` | |
 | `GET` | `/api/rules` | Saved Rule Lab rules |
@@ -214,6 +229,8 @@ modules/
   sigma_matcher.py       SigmaHQ index, draft matching, community picks
   sigma_generator.py     IoC-based Sigma rules
   graph.py               the attack graph: model call, checks against the report, the result
+  rule_writer.py         Sigma rules from the attack steps, with SigmaHQ examples and one fix round
+  rule_check.py          pySigma, SigmaHQ field taxonomy, ATT&CK tags, values grounded in the report
   indicators.py          indicators by pattern, refanging, roles
   commands.py            command lines by pattern, for the model to judge
   attack/                ATT&CK v20: ID checks, revoked IDs, technique search

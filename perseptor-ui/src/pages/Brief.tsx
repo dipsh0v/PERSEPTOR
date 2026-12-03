@@ -461,7 +461,16 @@ const BriefView: React.FC<{ report: Report }> = ({ report }) => {
               <h2 className="h-block" style={{ fontSize: 40 }}>
                 Indicators
               </h2>
-              {indicators.length > 0 && <CopyButton text={['type,value', ...indicators.map((i) => `${i.type},${i.value}`)].join('\n')} label="Copy as CSV" />}
+              {indicators.length > 0 && (
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <CopyButton text={['type,value', ...indicators.map((i) => `${i.type},${i.value}`)].join('\n')} label="Copy as CSV" />
+                  {report.id && (report as any).attack_graph?.indicators?.length > 0 && (
+                    <a className="btn" href={`/api/reports/${report.id}/watchlist.csv`} download title="Indicators with their role, to load into a SIEM lookup or watchlist">
+                      Watchlist CSV
+                    </a>
+                  )}
+                </div>
+              )}
             </div>
             {indicators.length ? (
               <div className="ioc-table">

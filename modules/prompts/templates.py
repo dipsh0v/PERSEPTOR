@@ -143,61 +143,45 @@ malware; legitimate software the attacker used (AnyDesk, PsExec, rclone) is a to
 {text}
 {end}"""
 
-    SIGMA_GENERATION_COT = """You are an expert detection engineer writing production-grade Sigma rules.
-Your rules will be deployed in real SOC environments. Quality over quantity.
+    RULE_WRITING = """Write Sigma rules that detect the attack steps below. Each step comes from a threat report and
+was checked against it: its quote, commands and observables are the report's own words.
 
-Analyze this threat report and generate 5-10 focused Sigma rules covering DIFFERENT detection surfaces.
+STEPS
+{steps}
 
-STEP 1 - MAP THE ATTACK SURFACE:
-Identify every detectable behavior in the report. Categorize by log source:
-- Process Creation (Sysmon EID 1, Security 4688) — command lines, parent-child chains
-- File Events (Sysmon EID 11, 15, 23) — file drops, alternate data streams
-- Registry Events (Sysmon EID 12, 13, 14) — persistence keys, config changes
-- Network Connections (Sysmon EID 3, firewall logs) — C2 callbacks, lateral movement
-- DNS Queries (Sysmon EID 22) — suspicious domain patterns
-- Image Load / DLL (Sysmon EID 7) — sideloading, injection
-- Pipe Events (Sysmon EID 17, 18) — named pipe C2, lateral movement
-- WMI / Scheduled Tasks — persistence and execution
+RULES
+- Write a rule for every step (or group of steps) that leaves a trace in logs: a process starting, a
+  command line, a file, a registry value, a service or task, a network connection, a module load. Skip steps
+  nothing records (a phishing lure being read, a decision the attacker made).
+- Build the detection from the step's commands and observables. Every value a rule matches on must be one of
+  them, or part of one: a flag, an executable name, a path fragment, a DLL export. Do not add values the steps
+  do not show.
+- Detect the behavior, not the one sample: match the stable parts (the binary, the telling flag, the export,
+  the parent-child pair) with `|contains`, `|endswith`, `|contains|all`, and leave out what changes between
+  victims (user names, random file names, IPs, hashes; those go on a watchlist, not in a rule).
+- Use SigmaHQ log sources and field names: product + category (process_creation with Image, CommandLine,
+  ParentImage, OriginalFileName; registry_set with TargetObject, Details; file_event with TargetFilename;
+  network_connection with DestinationHostname, DestinationPort, Image; image_load with ImageLoaded; ps_script
+  with ScriptBlockText; linux and macos process_creation with Image, CommandLine, ParentImage).
+- Add a filter for known legitimate use when the behavior has one, and say what still causes false positives.
+- `tags`: attack.<tactic> and attack.<technique id> from the step. `level`: high only for behavior that is
+  rarely legitimate. A short `description` of what the rule catches and why it matters.
+- `steps` lists the step numbers each rule detects.
 
-STEP 2 - DESIGN EACH RULE:
-For each detection opportunity:
-- Choose the MOST SPECIFIC fields. Prefer CommandLine contains patterns over just Image.
-- Use selection + filter + condition pattern. Add filter conditions to reduce false positives.
-- Set appropriate severity: critical (confirmed malicious unique to this threat), high (strong signal), medium (behavioral, needs tuning), low (informational).
-- Think about WHICH EXACT behavior from the report this rule catches.
+How SigmaHQ writes rules for behavior like this (examples of style and field use, not values to copy):
+{examples}"""
 
-STEP 3 - FOLLOW SIGMAHQ CONVENTIONS:
-Each rule MUST have:
-- title: descriptive, starts with verb or noun (e.g., "Suspicious DLL Sideloading via...")
-- id: valid UUIDv4
-- status: experimental
-- description: what this rule detects and WHY it's suspicious
-- references: leave empty array
-- author: PERSEPTOR
-- date: {today}
-- tags: proper MITRE format (attack.initial_access, attack.t1566.001)
-- logsource: with correct category/product/service
-- detection: selection + filter + condition using proper Sigma modifiers (contains, endswith, startswith, re, all)
-- fields: list relevant fields for triage
-- falsepositives: realistic FP scenarios
-- level: critical/high/medium/low
+    RULE_FIXING = """These Sigma rules failed their checks. Fix each one so it passes, keeping what it detects.
 
-STEP 4 - QUALITY CHECK:
-- NO duplicate detection logic across rules
-- Each rule targets a DIFFERENT phase/behavior of the attack
-- YAML syntax is correct (proper indentation, no tabs, correct list formats)
-- Field names match SigmaHQ standards (CommandLine not commandline, Image not image)
+{problems}
 
-OUTPUT: put each complete rule, as YAML text, in its own item of `rules`. No markdown fences.
+The steps they come from (values in a rule must come from these):
+{steps}
 
-Example of a well-formed rule:
-{example}
-
-Article text:
-{article_text}
-
-OCR text from images:
-{images_ocr_text}"""
+- "not in the report": replace the value with one from the steps, or drop that condition.
+- "field … is not used with this log source": use one of the known fields listed, or a fitting log source.
+- pySigma errors: fix the YAML, the modifiers or the condition.
+Return every rule with its RULE number. If a rule cannot be fixed, return it unchanged."""
 
     SIEM_CONVERSION_COT = """Convert these Sigma rules to platform-specific SIEM queries using this process.
 You are a senior SOC engineer. Your queries will be DIRECTLY deployed in production SIEMs.

@@ -45,9 +45,9 @@ class ReportRepository:
                 """INSERT INTO analysis_reports
                    (id, url, timestamp, threat_summary, analysis_data,
                     generated_sigma_rules, siem_queries, sigma_matches,
-                    atomic_tests, mitre_mapping, sigma_match, hunting_queries, ioc_sigma_rules, errors, attack_graph,
+                    atomic_tests, mitre_mapping, sigma_match, hunting_queries, ioc_sigma_rules, errors, attack_graph, rule_checks,
                     provider, model, source_text, source_sha256, source_final_url, source_reader)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     report_id,
                     report_data.get("url", ""),
@@ -64,6 +64,7 @@ class ReportRepository:
                     _serialize(report_data.get("ioc_sigma_rules") or []),  # no longer produced; kept for old reports
                     _serialize(report_data.get("errors")),
                     _serialize(report_data.get("attack_graph")),
+                    _serialize(report_data.get("rule_checks") or []),
                     report_data.get("provider", "openai"),
                     report_data.get("model"),
                     report_data.get("source_text"),
@@ -160,7 +161,7 @@ class ReportRepository:
         keys = row.keys()
         defaults = {
             "atomic_tests": [], "mitre_mapping": {}, "sigma_match": None, "hunting_queries": {}, "ioc_sigma_rules": [],
-            "errors": {}, "attack_graph": None,
+            "errors": {}, "attack_graph": None, "rule_checks": [],
         }
         for column, empty in defaults.items():
             raw = row[column] if column in keys else None

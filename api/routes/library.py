@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import Response
 
 from modules.database import ReportRepository, RuleRepository
+from modules.indicators import watchlist_csv
 from modules.middleware import rate_limit
 from modules.pipeline.analysis import match_with_sigmahq
 from modules.security import sanitize_for_json
@@ -39,6 +40,22 @@ def download_rule(rule_id: str):
         yaml_content,
         media_type="text/yaml",
         headers={"Content-Disposition": f'attachment; filename="{safe_title}.yaml"'},
+    )
+
+
+@router.get("/api/reports/{report_id}/watchlist.csv")
+def report_watchlist(report_id: str):
+    """The report's indicators as CSV, for a SIEM lookup or watchlist (indicators are not written as rules)."""
+    report = ReportRepository.get_by_id(report_id)
+    if not report:
+        fail(404, "Report not found")
+    graph = report.get("attack_graph") or {}
+    if not graph.get("indicators"):
+        fail(404, "This report was analyzed before indicator roles existed; analyze it again for a watchlist")
+    return Response(
+        watchlist_csv(graph["indicators"]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="perseptor-watchlist-{report_id[:8]}.csv"'},
     )
 
 

@@ -23,7 +23,6 @@ from typing import Dict, Generator, List, Optional
 
 from modules.ai_engine import (
     atomic_tests,
-    draft_sigma_rules,
     hunting_queries,
     summarize_threat_report,
     translate_to_siem,
@@ -32,6 +31,7 @@ from modules.database import ReportRepository, TokenUsageRepository
 from modules.llm import Engine
 from modules.logging_config import get_logger
 from modules.graph import build_graph, digest
+from modules.rule_writer import write_rules
 from modules.pipeline.fetch import FetchError, fetch_report, keep_source
 from modules.reading import Block, Document, read_pdf
 from modules.reading.images import image_mode, ocr_available, read_images
@@ -195,6 +195,7 @@ class _Run:
     analysis_data: dict = field(default_factory=dict)
     attack_graph: dict = field(default_factory=dict)
     ai_sigma: str = ""
+    rule_checks: list = field(default_factory=list)  # every drafted rule and what its checks found
     mitre_techniques: list = field(default_factory=list)
     mitre_tags: list = field(default_factory=list)
     tactic_summary: dict = field(default_factory=dict)
@@ -219,43 +220,44 @@ class _Run:
 
 
 def _read_with_ai(source: Source, engine: Engine, run: _Run) -> Generator[Event, None, None]:
-    """The attack graph and the Sigma drafts in parallel, then the summary written from the graph."""
+    """The attack graph, then the briefing and the Sigma rules written from it, in parallel."""
     yield event("ai_parallel", 22, "Starting AI analysis...")
+    doc = source.full_document
+    yield event("ioc_extraction", 25, "AI building the attack graph: steps, evidence, indicators, commands...")
+    try:
+        graph = build_graph(doc, engine, source.final_url or source.label)
+    except Exception as e:
+        yield event("ioc_done", 40, f"Attack graph failed: {run.fail('attack_graph', e)}")
+        return
+    run.analysis_data = graph.analysis_data()
+    run.attack_graph = graph.to_dict()
+    iocs = sum(len(v) for k, v in run.analysis_data["indicators_of_compromise"].items()
+               if k not in ("malicious_commands", "process_names"))
+    st = graph.stats
+    note = f", {st['steps_unverified']} without evidence dropped" if st["steps_unverified"] else ""
+    yield event(
+        "ioc_done", 40,
+        f"Attack graph: {len(graph.steps)} steps{note}, {len(run.analysis_data['ttps'])} techniques, "
+        f"{iocs} indicators of {st['candidates']} found",
+        {"analysis_data": _public_analysis(run.analysis_data), "attack_graph": run.attack_graph},
+    )
+
     with ThreadPoolExecutor(max_workers=2) as pool:
-        doc = source.full_document
-        f_graph = pool.submit(build_graph, doc, engine, source.final_url or source.label)
-        f_sigma = pool.submit(draft_sigma_rules, source.text, source.ocr_text, engine)
-        yield event("ioc_extraction", 25, "AI building the attack graph: steps, evidence, indicators...")
-        yield event("ai_sigma", 25, "AI generating Sigma rules...")
-
-        graph = None
+        f_summary = pool.submit(summarize_threat_report, digest(graph), engine)
+        f_rules = pool.submit(write_rules, graph, doc, engine, source.final_url or source.label)
+        yield event("threat_summary", 42, "AI writing the briefing...")
+        yield event("ai_sigma", 42, "AI writing Sigma rules from the attack steps...")
         try:
-            graph = f_graph.result(timeout=AI_TIMEOUT)
-            run.analysis_data = graph.analysis_data()
-            run.attack_graph = graph.to_dict()
-            iocs = sum(len(v) for k, v in run.analysis_data["indicators_of_compromise"].items()
-                       if k not in ("malicious_commands", "process_names"))
-            st = graph.stats
-            note = f", {st['steps_unverified']} without evidence dropped" if st["steps_unverified"] else ""
-            yield event(
-                "ioc_done", 40,
-                f"Attack graph: {len(graph.steps)} steps{note}, {len(run.analysis_data['ttps'])} techniques, "
-                f"{iocs} indicators of {st['candidates']} found",
-                {"analysis_data": _public_analysis(run.analysis_data), "attack_graph": run.attack_graph},
-            )
+            run.threat_summary = f_summary.result(timeout=AI_TIMEOUT)
+            yield event("threat_summary_done", 50, "Threat summary complete", {"threat_summary": run.threat_summary})
         except Exception as e:
-            yield event("ioc_done", 40, f"Attack graph failed: {run.fail('attack_graph', e)}")
-
-        if graph is not None:
-            yield event("threat_summary", 42, "AI writing the briefing...")
-            try:
-                run.threat_summary = summarize_threat_report(digest(graph), engine)
-                yield event("threat_summary_done", 50, "Threat summary complete", {"threat_summary": run.threat_summary})
-            except Exception as e:
-                yield event("threat_summary_done", 50, f"Threat summary failed: {run.fail('summary', e)}")
-
+            yield event("threat_summary_done", 50, f"Threat summary failed: {run.fail('summary', e)}")
         try:
-            run.ai_sigma = f_sigma.result(timeout=AI_TIMEOUT)
+            written = f_rules.result(timeout=AI_TIMEOUT * 2)
+            run.ai_sigma, run.rule_checks = written.yaml, written.checks
+            passed = sum(1 for c in written.checks if c["ok"])
+            yield event("ai_sigma_done", 52, f"{passed} of {len(written.checks)} Sigma rules passed their checks",
+                        {"rule_checks": run.rule_checks})
         except Exception as e:
             yield event("ai_sigma_done", 52, f"Sigma drafting failed: {run.fail('sigma', e)}")
 
@@ -369,6 +371,7 @@ def _result(run: _Run, engine: Engine) -> dict:
         "threat_summary": run.threat_summary,
         "analysis_data": _public_analysis(run.analysis_data),
         "attack_graph": run.attack_graph,
+        "rule_checks": run.rule_checks,
         "mitre_mapping": {"techniques": run.mitre_techniques, "tactic_summary": run.tactic_summary, "tags": run.mitre_tags},
         "sigma_match": run.sigma_match,
         "generated_sigma_rules": run.all_sigma,

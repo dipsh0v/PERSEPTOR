@@ -256,3 +256,20 @@ def by_id(indicators: List[Indicator]) -> Dict[str, Indicator]:
 
 def get(indicators: List[Indicator], kind: str, value: str) -> Optional[Indicator]:
     return next((i for i in indicators if i.kind == kind and i.value.lower() == value.lower()), None)
+
+
+def watchlist_csv(indicators: List[dict]) -> str:
+    """The reported indicators as CSV to load into a SIEM lookup or watchlist: type, value, role, note."""
+    import csv
+    import io
+
+    out = io.StringIO()
+    w = csv.writer(out, lineterminator="\n")
+    w.writerow(["type", "value", "role", "note"])
+    for i in indicators:
+        if i.get("role") not in REPORTED_ROLES:
+            continue
+        if i.get("role") == "attacker_used" and i.get("kind") == "filename" and str(i.get("value", "")).lower() in SYSTEM_BINARIES:
+            continue
+        w.writerow([RESULT_FIELDS.get(i.get("kind"), i.get("kind")), i.get("value", ""), i.get("role", ""), i.get("note", "")])
+    return out.getvalue()

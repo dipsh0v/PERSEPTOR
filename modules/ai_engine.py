@@ -5,19 +5,17 @@ Output formats come from modules/llm/schemas.py (validated, provider-constrained
 the prompts describe the task only. Results are cached in memory per full input and model.
 """
 
-from datetime import datetime
 
 from modules.llm import Engine, run
-from modules.llm.schemas import AtomicTests, AttackGraph, HuntingQueries, SiemQueries, SigmaDrafts
+from modules.llm.schemas import AtomicTests, AttackGraph, FixedRules, HuntingQueries, RuleDrafts, SiemQueries
 from modules.logging_config import get_logger
 from modules.pipeline.cache import ResponseCache, get_cache
-from modules.prompts.few_shot import FewShotExamples
 from modules.prompts.templates import PromptTemplates
 
 logger = get_logger("ai_engine")
 
 # Increment when prompts or schemas change so cached results are not reused.
-PROMPT_VERSION = "v4.2"
+PROMPT_VERSION = "v5.0"
 
 # How hard the model thinks per step. Reading and reformatting need little; writing detections more.
 EFFORT = {
@@ -72,20 +70,16 @@ def summarize_threat_report(digest: str, engine: Engine) -> str:
 # ─── Detections ───────────────────────────────────────────────────────────
 
 
-def draft_sigma_rules(article_text: str, ocr_text: str, engine: Engine) -> str:
-    """Behavior-based Sigma drafts as multi-document YAML."""
-    prompt = PromptTemplates.SIGMA_GENERATION_COT.format(
-        article_text=article_text, images_ocr_text=ocr_text, today=datetime.now().strftime("%Y/%m/%d"),
-        example=FewShotExamples.SIGMA_RULE_EXAMPLE.strip().strip("-").strip(),
-    )
-    drafts = run(engine, "sigma", SigmaDrafts, PromptTemplates.DETECTION_ENGINEER_SYSTEM, prompt, effort=EFFORT["sigma"])
-    rules = [_strip_fences(r) for r in drafts.rules if r.strip()]
-    return "\n---\n".join(r for r in rules if r)
+def rules_for_steps(steps: str, examples: str, engine: Engine) -> RuleDrafts:
+    """Sigma rules for the attack graph's verified steps (modules/rule_writer.py checks and fixes them)."""
+    prompt = PromptTemplates.RULE_WRITING.format(steps=steps, examples=examples)
+    return run(engine, "sigma", RuleDrafts, PromptTemplates.DETECTION_ENGINEER_SYSTEM, prompt, effort=EFFORT["sigma"])
 
 
-def _strip_fences(rule: str) -> str:
-    lines = [ln for ln in rule.strip().splitlines() if not ln.strip().startswith("```") and ln.strip() != "---"]
-    return "\n".join(lines).strip()
+def fix_rules(problems: str, steps: str, engine: Engine) -> FixedRules:
+    """One pass over the rules that failed their checks, with what failed."""
+    prompt = PromptTemplates.RULE_FIXING.format(problems=problems, steps=steps)
+    return run(engine, "sigma_fix", FixedRules, PromptTemplates.DETECTION_ENGINEER_SYSTEM, prompt, effort=EFFORT["sigma"])
 
 
 def translate_to_siem(sigma_rules: str, engine: Engine) -> dict:

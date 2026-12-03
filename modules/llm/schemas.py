@@ -107,6 +107,24 @@ class SigmaDrafts(BaseModel):
     rules: List[str] = Field(description="Each item is one complete Sigma rule as YAML text, without markdown fences")
 
 
+class RuleDraft(BaseModel):
+    steps: List[int] = Field(description="The attack-graph step numbers this rule detects")
+    rule_yaml: str = Field(description="One complete Sigma rule as YAML text, without markdown fences")
+
+
+class RuleDrafts(BaseModel):
+    rules: List[RuleDraft]
+
+
+class FixedRule(BaseModel):
+    number: int = Field(description="The RULE number from the request")
+    rule_yaml: str = Field(description="The corrected rule as YAML text, without markdown fences")
+
+
+class FixedRules(BaseModel):
+    rules: List[FixedRule]
+
+
 class SiemQuery(BaseModel):
     description: str
     query: str

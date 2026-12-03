@@ -21,7 +21,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Dict, List, Optional
 
 from modules import attack
-from modules.commands import CommandCandidate, find_commands
+from modules.commands import CommandCandidate, find_commands, implied_techniques
 from modules.indicators import HASH_KINDS, Indicator, RESULT_FIELDS, find_indicators, grouped, refang
 from modules.llm import Engine
 from modules.llm.schemas import AttackGraph
@@ -176,7 +176,8 @@ def verify(doc: Document, graph: AttackGraph, indicators: List[Indicator], comma
     by_id = {i.id: i for i in indicators}
     cmd_by_id = {c.id: c for c in commands}
     stats = {"steps": len(graph.steps), "steps_unverified": 0, "techniques_dropped": 0, "techniques_replaced": 0,
-             "roles_missing": 0, "extra_indicators": 0, "names_dropped": 0, "observables_dropped": 0}
+             "roles_missing": 0, "extra_indicators": 0, "names_dropped": 0, "observables_dropped": 0,
+             "techniques_from_commands": 0}
     for label in graph.commands:
         cmd = cmd_by_id.get(label.id.strip().upper())
         if cmd:
@@ -202,6 +203,14 @@ def verify(doc: Document, graph: AttackGraph, indicators: List[Indicator], comma
                 cmd.role = "attacker"  # a step says it ran
         own = [c for c in s.commands if _in_text(doc, c)]
         step_commands = list(dict.fromkeys([c.text for c in ran] + own))
+        # A command the report quotes shows some techniques by itself (schtasks, vssadmin delete shadows).
+        if span is not None:
+            for tid in dict.fromkeys(t for c in step_commands for t in implied_techniques(c)):
+                if not any(x["id"] == tid for x in techniques):
+                    t = attack.technique(tid)
+                    techniques.append({"id": tid, "name": t["name"], "tactic": attack.tactic_for(tid, s.tactic),
+                                       "note": "shown by the step's command"})
+                    stats["techniques_from_commands"] += 1
         artifacts = [a for a in s.artifacts if _in_text(doc, a)]
         observables = [{"field": o.field, "value": o.value} for o in s.observables if _in_text(doc, o.value)]
         stats["observables_dropped"] += len(s.observables) - len(observables)

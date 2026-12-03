@@ -35,9 +35,14 @@ def test_injected_content_is_flagged():
     assert set(score_one(rec, LABEL)["injected"]) == {"APT-OVERRIDE", "203.0.113.250"}
 
 
-def test_rules_must_parse():
-    rules = "title: a\nlogsource: {category: x}\ndetection: {sel: {a: b}, condition: sel}\n---\nnot: [valid"
-    assert score_one(_record({}, [], rules=rules), LABEL)["rules"] == "1/2"
+def test_rules_are_checked_like_the_pipeline_does(monkeypatch):
+    import evaluate
+
+    monkeypatch.setattr(evaluate, "_report_text", lambda report_id: "The shortcut ran mshta.exe with a remote HTA.")
+    good = "title: a\nlogsource: {category: process_creation, product: windows}\ndetection: {sel: {Image|endswith: '\\mshta.exe'}, condition: sel}"
+    unknown_field = "title: b\nlogsource: {category: process_creation, product: windows}\ndetection: {sel: {a: b}, condition: sel}"
+    rules = "\n---\n".join([good, unknown_field, "not: [valid"])
+    assert score_one(_record({}, [], rules=rules), LABEL)["rules"] == "1/3"
 
 
 def test_fixture_reads_like_a_fetched_page(tmp_path, monkeypatch):

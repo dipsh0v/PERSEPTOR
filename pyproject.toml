@@ -29,7 +29,10 @@ dependencies = [
     "google-genai>=1.30",
     # Typed model calls and agents. Pinned to a release at least two weeks old; it ships almost daily.
     "pydantic-ai-slim[anthropic,google,openai]==2.70.0",
-    # Sigma, config, sessions
+    # Sigma: pySigma checks every drafted rule. 1.5.x because the Elastic and Kusto backends
+    # (Phase 6) do not accept 2.x yet.
+    "pysigma==1.5.1",
+    # Config, sessions
     "pyyaml>=6.0",
     "python-dotenv>=1.0",
     "cryptography>=44.0",
