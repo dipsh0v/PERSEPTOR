@@ -113,7 +113,10 @@ dmypy.json
 
 # Debug artifacts
 api/logs/
-data/
+# Runtime data (database, kept report sources, caches). Only these two: modules/attack/data/ is
+# ATT&CK reference data and is committed.
+/data/
+/api/data/
 
 # Local tool settings
 .claude/
