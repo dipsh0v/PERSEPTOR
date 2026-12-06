@@ -410,7 +410,7 @@ const BriefView: React.FC<{ report: Report }> = ({ report }) => {
               {sigmaCount} drafts · {inSigmaHQ} overlap SigmaHQ · {sigmaCount - inSigmaHQ} new
             </span>
           </div>
-          <Detections rules={rules} steps={steps} siem={siem} selectedKey={ruleKey} onSelect={setRuleKey} corpus={match?.corpus} />
+          <Detections rules={rules} steps={steps} siem={siem} selectedKey={ruleKey} onSelect={setRuleKey} corpus={match?.corpus} validation={(report as any).validation} />
         </div>
       </section>
 
@@ -541,7 +541,7 @@ const BriefView: React.FC<{ report: Report }> = ({ report }) => {
               <h2 className="h-block" style={{ fontSize: 40 }}>
                 Lab tests
               </h2>
-              <span className="lbl">Run in a lab, never in production</span>
+              <span className="lbl">Official Atomic Red Team tests · run in a lab, never in production</span>
             </div>
             <div className="tests">
               {tests.map((t, i) => (
@@ -550,7 +550,9 @@ const BriefView: React.FC<{ report: Report }> = ({ report }) => {
                     <span className="mono signal">{t.mitre_technique}</span>
                     <h3>{t.test_name}</h3>
                     <p className="dim" style={{ fontSize: 14, lineHeight: 1.5 }}>
-                      Validates “{t.sigma_rule_title}”
+                      {(t as any).official
+                        ? `Atomic Red Team · ${(t as any).fires ? 'fires' : 'does not fire'} “${t.sigma_rule_title}”`
+                        : `Validates “${t.sigma_rule_title}”`}
                     </p>
                   </header>
                   <div className="grid-cells test-steps">

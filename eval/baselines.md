@@ -176,3 +176,32 @@ The scorer checks delivered rules the same way, so earlier runs are measured wit
 
 Not done in Phase 4: the SigmaHQ matching engine upgrade (pySigma AST, LOLBin list, measuring
 irrelevant matches); it needs labeled matches first.
+
+## 2026-12-07 · Phase 5 rule validation · no model calls
+
+`eval/evaluate.py validate`: every delivered rule of a run checked four ways, in Python on pySigma's
+parsed rule. The evaluator fires 464 of SigmaHQ's 466 rules on their own regression samples (the
+two misses use unnamed event fields). Data: NextronSystems/evtx-baseline v0.8.5 `win10-client`
+(784,156 events, 749k Sysmon), SigmaHQ `regression_data` at 89d7fbe, Atomic Red Team's index (353
+techniques, 1,950 tests).
+
+Phase 4's 137 rules (`phase4-haiku-5-5`):
+
+| check | result |
+|---|---|
+| clean Windows logs | 111 of 116 quiet; 21 rules have no clean logs to run on (Linux, macOS, cloud) |
+| the report's own step | 82 detected, 47 not confirmed, 8 with nothing to build an event from |
+| SigmaHQ's sample of the closest rule | 5 of 19 fire (drafts are narrower than the community rule) |
+| official Atomic Red Team test fires it | 16 rules |
+
+- The 5 noisy rules: "Code Injection Into wmplayer.exe Or svchost.exe" (18 of 63 clean CreateRemoteThread
+  events), "Mixed-Case Process Names" (19 of 2,293 process starts, e.g. `cmd.exe /c "ver"` from
+  Python), "WinSCP Execution" (3), "AnyDesk or PuTTY" (1), "System Event Log Cleared" (1). These go
+  back to the model once for a filter in a full run.
+- "Not confirmed" mostly means the rule matches on more than the step shows: "PowerShell ZIP Download
+  With Custom User-Agent" needs `User-Agent` and `.zip` in the command line while the step only names
+  powershell.exe; the report wrote one Run key as `HKCU\…\Run`.
+- Building events from the report needed care: an installer runs as `msiexec /i`, `reg add … /v … /d`
+  becomes a registry write with the value name in TargetObject, a file named without a folder gets one
+  outside System32. Before these, 16 of 33 rules on two reports were confirmed; after, 25.
+- The model's lab-test step is gone (130k output tokens on the Phase 4 run): official tests replace it.

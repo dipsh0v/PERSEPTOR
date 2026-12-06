@@ -153,54 +153,6 @@ class HuntingQueries(BaseModel):
     sentinel: HuntQuery
 
 
-# ─── Lab tests ────────────────────────────────────────────────────────────
-
-
-class Executor(BaseModel):
-    type: Literal["powershell", "cmd", "bash", "sh", "manual"]
-    steps: List[str]
-    command: str
-    elevation_required: bool
-
-
-class ExpectedDetection(BaseModel):
-    log_source: str
-    event_ids: List[str]
-    key_fields: List[str] = Field(description='Field and expected value pairs, e.g. "CommandLine contains IEX"')
-    sigma_condition_match: str
-
-
-class Cleanup(BaseModel):
-    command: str
-    description: str
-
-
-class RealWorldReference(BaseModel):
-    threat_actors: List[str]
-    malware_families: List[str]
-    mitre_url: str
-    atomic_red_team_id: str = Field(description="Official Atomic Red Team test ID, or an empty string if none is known")
-
-
-class AtomicTest(BaseModel):
-    sigma_rule_title: str
-    test_name: str
-    description: str
-    mitre_technique: str
-    platforms: List[str]
-    privilege_required: Literal["user", "admin", "SYSTEM"]
-    prerequisites: List[str]
-    executor: Executor
-    expected_detection: ExpectedDetection
-    cleanup: Cleanup
-    real_world_reference: RealWorldReference
-    safety_notes: str
-
-
-class AtomicTests(BaseModel):
-    tests: List[AtomicTest]
-
-
 # ─── Rule Lab ─────────────────────────────────────────────────────────────
 
 

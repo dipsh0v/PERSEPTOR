@@ -183,6 +183,17 @@ The steps they come from (values in a rule must come from these):
 - pySigma errors: fix the YAML, the modifiers or the condition.
 Return every rule with its RULE number. If a rule cannot be fixed, return it unchanged."""
 
+    RULE_FP_FIX = """These Sigma rules fired on logs of clean Windows machines: normal activity they would alert on.
+Add a filter to each so it no longer fires on activity like the examples, without losing what it detects.
+
+{problems}
+
+- Filter on what makes the examples legitimate: their parent process, a signed vendor path, a specific
+  argument. Prefer a narrow filter (`filter_legit` with `|startswith`/`|endswith`) over loosening the selection.
+- Keep every value of the selection; do not add new values to it.
+- Update `falsepositives` to say what is filtered and what may still fire.
+Return every rule with its RULE number."""
+
     SIEM_CONVERSION_COT = """Convert these Sigma rules to platform-specific SIEM queries using this process.
 You are a senior SOC engineer. Your queries will be DIRECTLY deployed in production SIEMs.
 BAD QUERIES CAUSE PERFORMANCE ISSUES AND ALERT FATIGUE — be precise and efficient.
@@ -213,62 +224,6 @@ For each query include:
 
 SIGMA RULES:
 {sigma_rules}
-
-"""
-
-    # ─── Atomic Red Team Test Scenario Generation ─────────────────────────
-
-    ATOMIC_TEST_ENGINEER_SYSTEM = (
-        "You are an elite red team operator and detection validation engineer with "
-        "deep expertise in Atomic Red Team, MITRE ATT&CK, and adversary simulation. "
-        "You design precise, safe, and reproducible test scenarios that validate "
-        "whether Sigma detection rules actually trigger alerts in production SIEMs.\n\n"
-        "PRINCIPLES:\n"
-        "- Every test must be SAFE to execute in a controlled lab environment\n"
-        "- Tests must produce the EXACT telemetry that the Sigma rule is designed to detect\n"
-        "- Include cleanup commands to reverse any system changes\n"
-        "- Reference real-world attack techniques and threat actors when applicable\n"
-        "- Provide expected log output so analysts can verify detection fired\n"
-        "- Clearly state prerequisites (OS, privileges, tools needed)"
-    )
-
-    ATOMIC_TEST_GENERATION_COT = """You are given Sigma detection rules generated from a threat report analysis.
-For EACH Sigma rule, generate a practical Atomic Red Team-style test scenario that validates the detection.
-
-STEP 1 - PARSE THE SIGMA RULE:
-Understand: What log source does it monitor? What fields and values trigger detection?
-What is the detection condition logic? What MITRE technique does it map to?
-
-STEP 2 - DESIGN THE ATOMIC TEST:
-Create a test that produces the EXACT telemetry the Sigma rule monitors:
-- If the rule detects process_creation with specific CommandLine patterns → craft the exact command
-- If the rule detects file_event with specific TargetFilename → create that file
-- If the rule detects registry_event → make that registry modification
-- If the rule detects network_connection → generate that network traffic
-
-STEP 3 - ENSURE SAFETY AND REVERSIBILITY:
-- Use harmless payloads (calc.exe, notepad.exe, echo commands) instead of real malware
-- Include cleanup commands that reverse ALL system changes
-- Mark privilege requirements clearly (admin/user/SYSTEM)
-- Flag any test that could trigger antivirus or EDR
-
-STEP 4 - MAP TO REAL-WORLD CONTEXT:
-- Reference which APT groups or malware families use this technique
-- Link to the MITRE ATT&CK technique page
-- Cite specific Atomic Red Team test IDs if a matching official test exists
-- Explain WHY this test validates the Sigma rule
-
-STEP 5 - DEFINE EXPECTED DETECTION OUTPUT:
-- What Windows Event ID should be generated?
-- What Sysmon Event ID should fire?
-- What specific field values should appear in the log?
-- How would a SOC analyst verify the detection triggered?
-
-SIGMA RULES TO CREATE TESTS FOR:
-{sigma_rules}
-
-THREAT CONTEXT FROM REPORT:
-{threat_context}
 
 """
 

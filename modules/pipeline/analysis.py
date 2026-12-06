@@ -22,7 +22,6 @@ from datetime import datetime
 from typing import Dict, Generator, List, Optional
 
 from modules.ai_engine import (
-    atomic_tests,
     hunting_queries,
     summarize_threat_report,
     translate_to_siem,
@@ -32,6 +31,7 @@ from modules.llm import Engine
 from modules.logging_config import get_logger
 from modules.graph import build_graph, digest
 from modules.rule_writer import write_rules
+from modules.validation.run import summary as validation_summary, validate_rules
 from modules.pipeline.fetch import FetchError, fetch_report, keep_source
 from modules.reading import Block, Document, read_pdf
 from modules.reading.images import image_mode, ocr_available, read_images
@@ -196,6 +196,7 @@ class _Run:
     attack_graph: dict = field(default_factory=dict)
     ai_sigma: str = ""
     rule_checks: list = field(default_factory=list)  # every drafted rule and what its checks found
+    validation: list = field(default_factory=list)  # per delivered rule: clean logs, the report's step, samples, ART
     mitre_techniques: list = field(default_factory=list)
     mitre_tags: list = field(default_factory=list)
     tactic_summary: dict = field(default_factory=dict)
@@ -332,38 +333,47 @@ def _compare(corpus_dir: str, run: _Run) -> Generator[Event, None, None]:
 
 def _queries(engine: Engine, run: _Run) -> Generator[Event, None, None]:
     """SIEM translations of the drafts and hunting queries, in parallel."""
-    yield event("siem", 82, "Generating SIEM detection & hunting queries...")
+    yield event("siem", 86, "Generating SIEM detection & hunting queries...")
     drafts = run.all_sigma
     ttps, iocs = _hunting_inputs(run.analysis_data)
     with ThreadPoolExecutor(max_workers=2) as pool:
         f_siem = pool.submit(translate_to_siem, drafts, engine) if len(drafts.strip()) >= 20 else None
         f_hunt = pool.submit(hunting_queries, run.threat_summary, ttps, iocs, engine)
         if f_siem is None:
-            yield event("siem_done", 88, "No Sigma drafts to translate")
+            yield event("siem_done", 91, "No Sigma drafts to translate")
         else:
             try:
                 run.siem_queries = _siem_from_ai(f_siem.result(timeout=AI_TIMEOUT))
-                yield event("siem_done", 88, "SIEM detection queries ready")
+                yield event("siem_done", 91, "SIEM detection queries ready")
             except Exception as e:
-                yield event("siem_done", 88, f"SIEM translation failed: {run.fail('siem', e)}")
+                yield event("siem_done", 91, f"SIEM translation failed: {run.fail('siem', e)}")
         try:
             run.hunting_queries = f_hunt.result(timeout=AI_TIMEOUT) or {}
-            yield event("hunting_done", 91, "Threat hunting queries ready", {"hunting_queries": run.hunting_queries})
+            yield event("hunting_done", 95, "Threat hunting queries ready", {"hunting_queries": run.hunting_queries})
         except Exception as e:
             run.hunting_queries = {}
-            yield event("hunting_done", 91, f"Hunting queries failed: {run.fail('hunting', e)}")
+            yield event("hunting_done", 95, f"Hunting queries failed: {run.fail('hunting', e)}")
 
 
-def _tests(engine: Engine, run: _Run) -> Generator[Event, None, None]:
-    drafts = run.all_sigma
-    if len(drafts.strip()) <= 20:
+def _validate(source: Source, engine: Engine, run: _Run) -> Generator[Event, None, None]:
+    """Each rule against clean logs, the report's own step, SigmaHQ's sample and Atomic Red Team. No model call
+    unless a rule fires on clean logs: then one round asks for a filter."""
+    if not run.ai_sigma.strip():
         return
-    yield event("atomic_tests", 93, "Generating Atomic Red Team test scenarios...")
+    yield event("atomic_tests", 82, "Validating rules: clean Windows logs, the report's steps, SigmaHQ samples, Atomic Red Team...")
     try:
-        run.atomic_tests = atomic_tests(drafts, run.threat_summary, engine)
-        yield event("atomic_tests_done", 97, f"Generated {len(run.atomic_tests)} atomic test scenarios", {"atomic_tests": run.atomic_tests})
+        out = validate_rules(run.ai_sigma, run.rule_checks, run.attack_graph, run.sigma_match, source.text, engine)
+        run.ai_sigma, run.validation, run.atomic_tests = out.rules_yaml, out.results, out.atomic_tests
+        s = validation_summary(out.results)
+        fixed = f", {out.fp_fixed} given a filter" if out.fp_fixed else ""
+        yield event(
+            "atomic_tests_done", 84,
+            f"{s['fp_clean']} of {s['rules']} rules quiet on clean logs{fixed}; {s['tp_detects']} detect the report's own "
+            f"step; {s['atomics_firing']} fired by an official Atomic Red Team test",
+            {"validation": run.validation, "atomic_tests": run.atomic_tests},
+        )
     except Exception as e:
-        yield event("atomic_tests_done", 97, f"Atomic tests failed: {run.fail('atomic_tests', e)}", {"atomic_tests": []})
+        yield event("atomic_tests_done", 84, f"Rule validation failed: {run.fail('validation', e)}")
 
 
 def _result(run: _Run, engine: Engine) -> dict:
@@ -372,6 +382,7 @@ def _result(run: _Run, engine: Engine) -> dict:
         "analysis_data": _public_analysis(run.analysis_data),
         "attack_graph": run.attack_graph,
         "rule_checks": run.rule_checks,
+        "validation": run.validation,
         "mitre_mapping": {"techniques": run.mitre_techniques, "tactic_summary": run.tactic_summary, "tags": run.mitre_tags},
         "sigma_match": run.sigma_match,
         "generated_sigma_rules": run.all_sigma,
@@ -413,8 +424,8 @@ def analyze(source: Source, engine: Engine, corpus_dir: str) -> Generator[Event,
         lambda: _read_with_ai(source, engine, run),
         lambda: _map_and_write(source, run),
         lambda: _compare(corpus_dir, run),
+        lambda: _validate(source, engine, run),
         lambda: _queries(engine, run),
-        lambda: _tests(engine, run),
     )
     for step in steps:
         if engine.ledger.cancelled:

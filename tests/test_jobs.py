@@ -27,7 +27,6 @@ def fake_models(monkeypatch):
     monkeypatch.setattr(pipeline, "write_rules", lambda graph, doc, engine, url: WrittenRules("", []))
     monkeypatch.setattr(pipeline, "hunting_queries", lambda summary, ttps, iocs, engine: {"queries": []})
     monkeypatch.setattr(pipeline, "translate_to_siem", lambda drafts, engine: {})
-    monkeypatch.setattr(pipeline, "atomic_tests", lambda drafts, context, engine: [])
 
 
 def _events(body: str) -> list:

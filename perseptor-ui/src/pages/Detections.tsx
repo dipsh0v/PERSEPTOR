@@ -8,6 +8,43 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { DetectionRule, SigmaHit, Step, VERDICT_LABEL } from '../lib/brief';
 
+/** What PERSEPTOR checked a rule against (modules/validation on the backend). */
+export interface RuleValidation {
+  title: string;
+  fp?: { status: string; hits?: number; events?: number; reason?: string; examples?: Record<string, string>[] };
+  tp?: { status: string; reason?: string };
+  sample?: { status: string; rule?: string; reason?: string };
+  atomics?: { status: string; total?: number; firing?: number; scope?: string };
+  fp_fixed_from?: number;
+}
+
+const n = (x?: number) => (x ?? 0).toLocaleString('en-US');
+
+const Validation: React.FC<{ v?: RuleValidation }> = ({ v }) => {
+  if (!v) return null;
+  const chips: Array<[string, string, string]> = []; // [class, text, tooltip]
+  if (v.fp?.status === 'clean') chips.push(['ok', `✓ quiet on ${n(v.fp.events)} clean events`, 'Run over clean Windows logs (NextronSystems evtx-baseline): no hit.']);
+  else if (v.fp?.status === 'hits')
+    chips.push(['gap', `! fired on ${n(v.fp.hits)} of ${n(v.fp.events)} clean events`, (v.fp.examples || []).map((e) => Object.entries(e).map(([k, x]) => `${k}: ${x}`).join(' · ')).join('\n')]);
+  if (v.fp_fixed_from) chips.push(['ok', `filter added (was ${n(v.fp_fixed_from)} clean hits)`, 'Sent back once with the clean events it fired on; the filtered version replaced it.']);
+  if (v.tp?.status === 'detects') chips.push(['ok', "✓ detects the report's step", "An event built from the report's own command and observables fires it."]);
+  else if (v.tp?.status === 'misses') chips.push(['', "not confirmed from the report", "The events built from the report's step do not fire it: the report may not give what it matches on, or the rule may be off."]);
+  if (v.sample?.status === 'detects') chips.push(['ok', "✓ fires on SigmaHQ's sample", `The real log sample of ${v.sample.rule} fires this draft too.`]);
+  else if (v.sample?.status === 'misses') chips.push(['gap', "misses SigmaHQ's sample", `The real log sample of ${v.sample.rule} does not fire this draft.`]);
+  if (v.atomics?.status === 'fires') chips.push(['ok', `✓ ${v.atomics.firing} of ${v.atomics.total} Atomic Red Team tests fire it`, 'Official tests for its technique, their commands run through the rule.']);
+  else if (v.atomics?.status === 'none_fire') chips.push(['', `no Atomic Red Team test fires it (${v.atomics.total} for its ${v.atomics.scope || 'technique'})`, 'The official tests do this technique differently than the report.']);
+  if (!chips.length) return null;
+  return (
+    <div className="det-tags" aria-label="Validation">
+      {chips.map(([cls, text, tip]) => (
+        <span key={text} className={`chip ${cls}`} title={tip}>
+          {text}
+        </span>
+      ))}
+    </div>
+  );
+};
+
 const SIEMS: Array<[string, string]> = [
   ['splunk', 'Splunk SPL'],
   ['elastic', 'Elastic'],
@@ -125,7 +162,8 @@ export const Detections: React.FC<{
   selectedKey: string | null;
   onSelect: (key: string) => void;
   corpus?: { rules: number } | null;
-}> = ({ rules, steps, siem, selectedKey, onSelect, corpus }) => {
+  validation?: RuleValidation[];
+}> = ({ rules, steps, siem, selectedKey, onSelect, corpus, validation }) => {
   const [tab, setTab] = useState('rule');
   const selected = rules.find((r) => r.key === selectedKey) || rules[0];
   if (!selected) return <div className="panel empty">No rules were drafted for this report.</div>;
@@ -177,6 +215,7 @@ export const Detections: React.FC<{
               ))}
               {!covers.length && selected.techniques.map((t) => <span key={t} className="chip">{t}</span>)}
             </div>
+            <Validation v={(validation || []).find((x) => x.title === selected.title)} />
           </div>
           <div className="b-actions">
             <CopyButton text={text} />

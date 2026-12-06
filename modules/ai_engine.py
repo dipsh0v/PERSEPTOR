@@ -7,7 +7,7 @@ the prompts describe the task only. Results are cached in memory per full input 
 
 
 from modules.llm import Engine, run
-from modules.llm.schemas import AtomicTests, AttackGraph, FixedRules, HuntingQueries, RuleDrafts, SiemQueries
+from modules.llm.schemas import AttackGraph, FixedRules, HuntingQueries, RuleDrafts, SiemQueries
 from modules.logging_config import get_logger
 from modules.pipeline.cache import ResponseCache, get_cache
 from modules.prompts.templates import PromptTemplates
@@ -24,7 +24,6 @@ EFFORT = {
     "sigma": "medium",
     "siem": "low",
     "hunting": "low",
-    "atomic_tests": "low",
 }
 
 
@@ -82,6 +81,12 @@ def fix_rules(problems: str, steps: str, engine: Engine) -> FixedRules:
     return run(engine, "sigma_fix", FixedRules, PromptTemplates.DETECTION_ENGINEER_SYSTEM, prompt, effort=EFFORT["sigma"])
 
 
+def fix_false_positives(problems: str, engine: Engine) -> FixedRules:
+    """One pass over rules that fired on clean logs, with the events they fired on."""
+    prompt = PromptTemplates.RULE_FP_FIX.format(problems=problems)
+    return run(engine, "sigma_fp", FixedRules, PromptTemplates.DETECTION_ENGINEER_SYSTEM, prompt, effort=EFFORT["sigma"])
+
+
 def translate_to_siem(sigma_rules: str, engine: Engine) -> dict:
     cache, key, hit = _cached("siem", engine, sigma_rules)
     if hit:
@@ -105,26 +110,3 @@ def hunting_queries(threat_summary: str, ttps_summary: str, iocs_summary: str, e
     cache.set(key, queries)
     return queries
 
-
-def atomic_tests(sigma_rules: str, threat_context: str, engine: Engine) -> list:
-    """Lab test scenarios for the drafts. `key_fields` comes back as {field: expected} for the UI."""
-    ctx = threat_context[:3000] if threat_context else "No additional threat context available."
-    cache, key, hit = _cached("atomic_tests", engine, sigma_rules, ctx)
-    if hit:
-        return hit
-    result = run(
-        engine, "atomic_tests", AtomicTests, PromptTemplates.ATOMIC_TEST_ENGINEER_SYSTEM,
-        PromptTemplates.ATOMIC_TEST_GENERATION_COT.format(sigma_rules=sigma_rules, threat_context=ctx),
-        effort=EFFORT["atomic_tests"],
-    )
-    tests = []
-    for t in result.tests:
-        d = t.model_dump()
-        pairs = d["expected_detection"]["key_fields"]
-        d["expected_detection"]["key_fields"] = {
-            (p.split(" ", 1)[0] if " " in p else p): (p.split(" ", 1)[1] if " " in p else "") for p in pairs
-        }
-        d["real_world_reference"]["atomic_red_team_id"] = d["real_world_reference"]["atomic_red_team_id"] or None
-        tests.append(d)
-    cache.set(key, tests)
-    return tests

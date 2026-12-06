@@ -26,6 +26,7 @@ It runs on your machine with your own OpenAI, Anthropic or Google key.
 | **Indicators** | IPs, domains, URLs, hashes, file names and paths, registry keys, hostnames, CVEs, commands |
 | **ATT&CK** | Enterprise v20 techniques, each with the quote that shows it, grouped by the 15 tactics |
 | **Sigma rules** | Behavioral rules written from the attack steps, each checked by pySigma, SigmaHQ's field taxonomy and the report itself |
+| **Validation** | Each rule run over clean Windows logs, over events built from the report's own step, over SigmaHQ's real sample, and through the official Atomic Red Team tests |
 | **Watchlist** | The attacker's indicators as CSV, for a SIEM lookup (indicators are not written as rules) |
 | **SigmaHQ comparison** | For each draft, the closest community rules and what they would add |
 | **Community picks** | For techniques without a draft, SigmaHQ rules you can deploy as they are |
@@ -155,6 +156,27 @@ Every rule is then checked, and only rules that pass are delivered:
 
 Rules that fail go back to the model once with what failed; what still fails is listed with its reasons and not delivered.
 
+## How rules are validated
+
+Every delivered rule is then run, in Python on pySigma's parsed rule (no external program), through four checks. On SigmaHQ's own regression samples this evaluator fires 464 of 466 rules.
+
+| Check | What it shows |
+|---|---|
+| **Clean logs** | The rule over the logs of a clean Windows 10 machine (NextronSystems/evtx-baseline: ~780k events, Sysmon included). A hit is a false positive waiting to happen. |
+| **The report's step** | Events built from the step's own commands and observables (a process start, a registry write from `reg add`, a service install). The rule should fire on one. "Not confirmed" means it relies on more than the step shows; it is not proof the rule works in a real environment. |
+| **SigmaHQ's sample** | For the SigmaHQ rule the draft overlaps most, SigmaHQ's real log of that behavior. |
+| **Atomic Red Team** | The official tests for the rule's technique, their commands run through the rule. They replace lab tests the model used to write. |
+
+A rule that fires on clean logs goes back to the model once with the events it fired on and is asked for a filter. The filtered version replaces it only if it passes the rule checks again, fires on fewer clean events, and still detects the report's step.
+
+The data is downloaded once (~107 MB) into `data/validation/`:
+
+```bash
+python scripts/update_validation_data.py
+```
+
+Without it the checks report "not available" and analysis works as before.
+
 ## How indicators and techniques are found
 
 - **Indicators by pattern, not by the model.** Every hash, IP, URL, domain, e-mail, CVE, file name, path, registry key, hostname and Ethereum address in the text is found by pattern and refanged (`example[.]com` → `example.com`), with where it is in the text. Internal addresses, the publisher's own domain and reference sites are dropped. On the eval set this finds 99% of the labeled indicators before any model runs.
@@ -231,6 +253,7 @@ modules/
   graph.py               the attack graph: model call, checks against the report, the result
   rule_writer.py         Sigma rules from the attack steps, with SigmaHQ examples and one fix round
   rule_check.py          pySigma, SigmaHQ field taxonomy, ATT&CK tags, values grounded in the report
+  validation/            Sigma evaluator, clean logs, events from the report, SigmaHQ samples, Atomic Red Team
   indicators.py          indicators by pattern, refanging, roles
   commands.py            command lines by pattern, for the model to judge
   attack/                ATT&CK v20: ID checks, revoked IDs, technique search
@@ -241,7 +264,7 @@ modules/
   security.py            URL validation (blocks private and internal addresses), input checks
 perseptor-ui/            React 19, Redux Toolkit, Vite
 Global_Sigma_Rules/      SigmaHQ corpus
-scripts/                 update_sigma_rules.py, update_attack.py
+scripts/                 update_sigma_rules.py, update_attack.py, update_validation_data.py
 tests/
 docker/
 ```

@@ -32,6 +32,8 @@ dependencies = [
     # Sigma: pySigma checks every drafted rule. 1.5.x because the Elastic and Kusto backends
     # (Phase 6) do not accept 2.x yet.
     "pysigma==1.5.1",
+    # Reading Windows event logs for rule validation (scripts/update_validation_data.py)
+    "evtx==0.15.0",
     # Config, sessions
     "pyyaml>=6.0",
     "python-dotenv>=1.0",

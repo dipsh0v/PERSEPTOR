@@ -6,6 +6,7 @@ Measure PERSEPTOR on a fixed set of reports.
     uv run python eval/evaluate.py run --provider anthropic --model claude-haiku-5-5
     uv run python eval/evaluate.py score eval/results/<run>
     uv run python eval/evaluate.py read                  # how well each report is read (no model calls)
+    uv run python eval/evaluate.py validate eval/results/<run>   # the run's rules on clean logs, its steps, ART
 
 `run` needs a key in PERSEPTOR_EVAL_KEY and costs model credits; it prints an estimate first and
 asks for confirmation. It reads only the snapshots (no network) and writes to its own database,
@@ -212,6 +213,35 @@ def read(args):
                 print(f"  {row['id']}: evidence not in text: {q[:100]}")
 
 
+# ─── validate ─────────────────────────────────────────────────────────────
+
+
+def validate(args):
+    """The delivered rules of a run, validated as the pipeline does, without the model's filter round."""
+    import glob
+
+    from modules.validation.run import summary, validate_rules
+
+    total = {}
+    print(f"\n{'report':<24} {'rules':>5} {'fp ok':>6} {'fp hit':>6} {'tp':>8} {'sample':>7} {'ART':>4}")
+    for f in sorted(glob.glob(os.path.join(args.run_dir, "*.json"))):
+        rec = json.load(open(f, encoding="utf-8"))
+        r = rec.get("result") or {}
+        out = validate_rules(r.get("generated_sigma_rules") or "", r.get("rule_checks"), r.get("attack_graph"),
+                             r.get("sigma_match"), "", engine=None)
+        s = summary(out.results)
+        for k, v in s.items():
+            total[k] = total.get(k, 0) + v
+        print(f"{rec['id']:<24} {s['rules']:>5} {s['fp_clean']:>6} {s['fp_hits']:>6} {s['tp_detects']:>4}/{s['rules']:<3} "
+              f"{s['sample_detects']:>3}/{s['sample_detects'] + s['sample_misses']:<3} {s['atomics_firing']:>4}")
+    n = total.get("rules", 0)
+    fp_n = total.get("fp_clean", 0) + total.get("fp_hits", 0)
+    print(f"\n{n} rules · clean logs: {total.get('fp_clean', 0)} of {fp_n} quiet · the report's step: "
+          f"{total.get('tp_detects', 0)} detected, {total.get('tp_not_confirmed', 0)} not confirmed · SigmaHQ samples: "
+          f"{total.get('sample_detects', 0)} of {total.get('sample_detects', 0) + total.get('sample_misses', 0)} · "
+          f"fired by an official ART test: {total.get('atomics_firing', 0)}")
+
+
 # ─── score ────────────────────────────────────────────────────────────────
 
 
@@ -380,11 +410,13 @@ def main():
     r.add_argument("--budget", type=float, default=0.15, help="most one report may cost, in USD (0 = no limit)")
     c = sub.add_parser("score")
     c.add_argument("run_dir")
+    va = sub.add_parser("validate")
+    va.add_argument("run_dir")
     rd = sub.add_parser("read")
     rd.add_argument("--only", nargs="*")
     rd.add_argument("--verbose", action="store_true")
     args = ap.parse_args()
-    {"snapshot": snapshot, "run": run, "score": score, "read": read}[args.cmd](args)
+    {"snapshot": snapshot, "run": run, "score": score, "read": read, "validate": validate}[args.cmd](args)
 
 
 if __name__ == "__main__":
