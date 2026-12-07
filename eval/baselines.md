@@ -205,3 +205,12 @@ Phase 4's 137 rules (`phase4-haiku-5-5`):
   becomes a registry write with the value name in TargetObject, a file named without a folder gets one
   outside System32. Before these, 16 of 33 rules on two reports were confirmed; after, 25.
 - The model's lab-test step is gone (130k output tokens on the Phase 4 run): official tests replace it.
+
+FP round with the model (claude-haiku-5-5, 6 calls over two tries, $0.012): of the 5 noisy rules,
+WinSCP (3 → 0) and AnyDesk/PuTTY (1 → 0) got filters that silence them and still detect their step,
+Code Injection Into wmplayer.exe Or svchost.exe went 18 → 0 by excluding `csrss.exe` as the source
+(every clean hit was csrss → svchost), and Mixed-Case Process Names went 19 → 16. The first try sent
+too few fields with the clean events (no SourceImage for remote-thread events) and the model wrote
+an `Image` filter for a System-log rule; the round now sends every meaningful field of the event and
+the log source's known fields, and records why a filter is rejected. "System Event Log Cleared"
+still fires once on the clean machine; its filter did not reduce that.

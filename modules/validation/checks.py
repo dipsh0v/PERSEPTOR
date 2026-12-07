@@ -31,8 +31,13 @@ from modules.validation.engine import (
 logger = get_logger("validation")
 
 MAX_FP_EXAMPLES = 3
-EXAMPLE_FIELDS = ("Image", "CommandLine", "ParentImage", "TargetObject", "Details", "TargetFilename", "ImageLoaded",
-                  "QueryName", "DestinationHostname", "PipeName", "ScriptBlockText", "ServiceName", "ImagePath")
+# Fields of a clean event that say nothing about why it is legitimate (ids, times, hashes).
+_NOISE_FIELDS = re.compile(r"guid|^utctime$|^ruleName$|processid$|threadid$|^logonid$|^hashes$|^sequencenumber$|^Channel$|^Provider_Name$", re.I)
+
+
+def _example(event: dict) -> dict:
+    """A clean event the rule fired on, with the fields a filter could use."""
+    return {k: str(v)[:300] for k, v in event.items() if v not in (None, "", "-") and not _NOISE_FIELDS.search(k)}
 
 
 # ─── false positives on clean logs ────────────────────────────────────────
@@ -59,7 +64,7 @@ def fp_check(rule: CompiledRule) -> dict:
         if rule.matches(e):
             hits += 1
             if len(examples) < MAX_FP_EXAMPLES:
-                examples.append({k: str(e[k])[:300] for k in EXAMPLE_FIELDS if e.get(k)} | {"EventID": e.get("EventID")})
+                examples.append(_example(e))
     if not checked:
         return {"status": "n/a", "reason": "the clean logs have no events of this log source"}
     return {"status": "clean" if not hits else "hits", "hits": hits, "events": checked, "examples": examples}

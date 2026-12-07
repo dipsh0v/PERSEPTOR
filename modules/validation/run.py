@@ -107,8 +107,15 @@ def validate_rules(rules_yaml: str, rule_checks: List[dict], attack_graph: dict,
 def _fix_false_positives(rules: List[str], results: List[dict], noisy: List[int], run, report_text: str, engine) -> int:
     from modules.ai_engine import fix_false_positives
 
+    from modules.rule_check import logsource_fields
+
+    def fields(rule_yaml: str) -> str:
+        known = logsource_fields((yaml.safe_load(rule_yaml) or {}).get("logsource") or {}) or {}
+        return ", ".join(sorted(known, key=lambda f: -known[f])[:25])
+
     problems = "\n\n".join(
-        f"RULE {n}\n{rules[i]}\nFIRED ON {results[i]['fp']['hits']} OF {results[i]['fp']['events']} CLEAN EVENTS, e.g.:\n"
+        f"RULE {n}\n{rules[i]}\nFIELDS THIS LOG SOURCE HAS (use only these in a filter): {fields(rules[i])}\n"
+        f"FIRED ON {results[i]['fp']['hits']} OF {results[i]['fp']['events']} CLEAN EVENTS, e.g.:\n"
         + "\n".join(f"- {e}" for e in results[i]["fp"]["examples"])
         for n, i in enumerate(noisy, start=1)
     )
@@ -118,13 +125,16 @@ def _fix_false_positives(rules: List[str], results: List[dict], noisy: List[int]
         logger.warning(f"False-positive fix round failed: {e}")
         return 0
     accepted = 0
+    answered = set()
     for fix in answer.rules:
         if not 1 <= fix.number <= len(noisy):
             continue
         i = noisy[fix.number - 1]
+        answered.add(i)
         candidate = "\n".join(ln for ln in fix.rule_yaml.strip().splitlines() if not ln.strip().startswith("```"))
         check = check_rule(candidate, report_text)
         if not check.ok:
+            results[i]["fp_fix_rejected"] = "the filtered version failed the rule checks: " + "; ".join(check.errors[:3])
             continue
         # Keep PERSEPTOR's metadata (id, author, references) from the delivered rule.
         old, new = yaml.safe_load(rules[i]), check.doc
@@ -138,6 +148,13 @@ def _fix_false_positives(rules: List[str], results: List[dict], noisy: List[int]
             after["fp_fixed_from"] = before["fp"]["hits"]
             rules[i], results[i] = candidate, after
             accepted += 1
+        elif not fewer:
+            results[i]["fp_fix_rejected"] = f"the filtered version fired on {(after.get('fp') or {}).get('hits', 0)} clean events, not fewer"
+        else:
+            results[i]["fp_fix_rejected"] = "the filtered version no longer detects the report's step"
+    for i in noisy:
+        if i not in answered:
+            results[i]["fp_fix_rejected"] = "the model returned no filtered version"
     logger.info(f"False-positive fixes accepted: {accepted} of {len(noisy)}")
     return accepted
 
