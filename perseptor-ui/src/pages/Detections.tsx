@@ -52,6 +52,26 @@ const SIEMS: Array<[string, string]> = [
   ['qradar', 'QRadar AQL'],
 ];
 
+type SiemPlatform = {
+  query?: string;
+  description?: string;
+  notes?: string;
+  rules?: Array<{ title: string; query: string; backend: string }>;
+  failed?: Array<{ title: string; error: string }>;
+};
+
+/** This rule in one SIEM: its own query (pySigma, per rule), or the report-level query of older reports. */
+const siemFor = (p: SiemPlatform | undefined, title: string): { text: string; note: string } => {
+  if (!p) return { text: '', note: '' };
+  if (p.rules) {
+    const hit = p.rules.find((r) => r.title === title);
+    if (hit) return { text: hit.query, note: `Converted by pySigma · ${hit.backend}` };
+    const miss = (p.failed || []).find((r) => r.title === title);
+    return { text: '', note: miss ? `Not converted: ${miss.error}` : '' };
+  }
+  return { text: p.query || '', note: 'Report-level query: covers every indicator in this brief, not only this rule.' };
+};
+
 export const CopyButton: React.FC<{ text: string; label?: string }> = ({ text, label = 'Copy' }) => {
   const [done, setDone] = useState(false);
   return (
@@ -158,7 +178,7 @@ const UpstreamCard: React.FC<{ hit: SigmaHit; best: boolean }> = ({ hit, best })
 export const Detections: React.FC<{
   rules: DetectionRule[];
   steps: Step[];
-  siem: Record<string, { query?: string; description?: string; notes?: string }>;
+  siem: Record<string, SiemPlatform>;
   selectedKey: string | null;
   onSelect: (key: string) => void;
   corpus?: { rules: number } | null;
@@ -169,8 +189,9 @@ export const Detections: React.FC<{
   if (!selected) return <div className="panel empty">No rules were drafted for this report.</div>;
 
   const covers = coveredSteps(selected, steps);
-  const text = tab === 'rule' ? selected.body : siem[tab]?.query || '';
-  const platforms = SIEMS.filter(([k]) => siem[k]?.query);
+  const conv = tab === 'rule' ? { text: selected.body, note: '' } : siemFor(siem[tab], selected.title);
+  const text = conv.text;
+  const platforms = SIEMS.filter(([k]) => siem[k]?.query || siem[k]?.rules?.length || siem[k]?.failed?.length);
 
   return (
     <div className="det">
@@ -249,7 +270,7 @@ export const Detections: React.FC<{
             </button>
           ))}
         </div>
-        {tab !== 'rule' && <p className="mono dim det-note">Report-level query: covers every indicator in this brief, not only this rule.</p>}
+        {tab !== 'rule' && conv.note && <p className="mono dim det-note">{conv.note}</p>}
         <pre className="code det-code">{text || 'No query for this platform.'}</pre>
       </div>
     </div>

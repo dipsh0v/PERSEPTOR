@@ -7,7 +7,7 @@ the prompts describe the task only. Results are cached in memory per full input 
 
 
 from modules.llm import Engine, run
-from modules.llm.schemas import AttackGraph, FixedRules, HuntingQueries, RuleDrafts, SiemQueries
+from modules.llm.schemas import AttackGraph, FixedRules, HuntingRules, RuleDrafts
 from modules.logging_config import get_logger
 from modules.pipeline.cache import ResponseCache, get_cache
 from modules.prompts.templates import PromptTemplates
@@ -15,14 +15,13 @@ from modules.prompts.templates import PromptTemplates
 logger = get_logger("ai_engine")
 
 # Increment when prompts or schemas change so cached results are not reused.
-PROMPT_VERSION = "v5.0"
+PROMPT_VERSION = "v6.0"
 
 # How hard the model thinks per step. Reading and reformatting need little; writing detections more.
 EFFORT = {
     "summary": "low",
     "attack_graph": "medium",
     "sigma": "medium",
-    "siem": "low",
     "hunting": "low",
 }
 
@@ -87,26 +86,7 @@ def fix_false_positives(problems: str, engine: Engine) -> FixedRules:
     return run(engine, "sigma_fp", FixedRules, PromptTemplates.DETECTION_ENGINEER_SYSTEM, prompt, effort=EFFORT["sigma"])
 
 
-def translate_to_siem(sigma_rules: str, engine: Engine) -> dict:
-    cache, key, hit = _cached("siem", engine, sigma_rules)
-    if hit:
-        return hit
-    queries = run(
-        engine, "siem", SiemQueries, PromptTemplates.SIEM_SPECIALIST_SYSTEM,
-        PromptTemplates.SIEM_CONVERSION_COT.format(sigma_rules=sigma_rules), effort=EFFORT["siem"],
-    ).model_dump()
-    cache.set(key, queries)
-    return queries
-
-
-def hunting_queries(threat_summary: str, ttps_summary: str, iocs_summary: str, engine: Engine) -> dict:
-    cache, key, hit = _cached("hunting", engine, threat_summary, ttps_summary, iocs_summary)
-    if hit:
-        return hit
-    prompt = PromptTemplates.THREAT_HUNTING_GENERATION_COT.format(
-        threat_summary=threat_summary[:2000], ttps_summary=ttps_summary[:1500], iocs_summary=iocs_summary[:1500]
-    )
-    queries = run(engine, "hunting", HuntingQueries, PromptTemplates.THREAT_HUNTING_SYSTEM, prompt, effort=EFFORT["hunting"]).model_dump()
-    cache.set(key, queries)
-    return queries
-
+def hunting_rules(steps: str, detections: str, engine: Engine) -> HuntingRules:
+    """Broader Sigma rules for hunting (modules/hunting.py checks and converts them)."""
+    prompt = PromptTemplates.HUNTING_RULES.format(steps=steps, detections=detections)
+    return run(engine, "hunting", HuntingRules, PromptTemplates.DETECTION_ENGINEER_SYSTEM, prompt, effort=EFFORT["hunting"])

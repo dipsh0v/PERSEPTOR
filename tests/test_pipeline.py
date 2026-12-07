@@ -43,8 +43,7 @@ def fake_models(monkeypatch):
     monkeypatch.setattr(pipeline, "build_graph", lambda doc, engine, url: FakeGraph(analysis))
     monkeypatch.setattr(pipeline, "digest", lambda graph: "digest")
     monkeypatch.setattr(pipeline, "write_rules", lambda graph, doc, engine, url: WrittenRules(AI_SIGMA, [{"ok": True}]))
-    monkeypatch.setattr(pipeline, "translate_to_siem", lambda drafts, engine: {"splunk": {"query": "index=*"}})
-    monkeypatch.setattr(pipeline, "hunting_queries", lambda summary, ttps, iocs, engine: {"queries": []})
+    monkeypatch.setattr(pipeline, "hunt", lambda graph, text, rules, engine, url: {"hypothesis": "", "rules": [], "rejected": []})
 
 
 def _text_source():
@@ -63,8 +62,9 @@ def test_full_run(fake_models, corpus):
 
     result = events[-1]["data"]
     assert result["threat_summary"] == "Summary."
-    assert result["siem_queries"]["splunk"]["query"] == "index=*"
-    assert result["siem_queries"]["elastic"]["query"] == ""
+    for platform in ("splunk", "elastic", "sentinel", "qradar"):  # converted by pySigma, not the model
+        assert "mshta.exe" in result["siem_queries"][platform]["query"].lower()
+        assert result["siem_queries"][platform]["rules"][0]["title"] == "Mshta Remote HTA"
     assert "title: Mshta Remote HTA" in result["generated_sigma_rules"]
     assert len(result["validation"]) == 1 and {"fp", "tp", "sample", "atomics"} <= set(result["validation"][0])
     assert result["usage"]["calls"] == 0, "the model steps were replaced"
@@ -82,10 +82,11 @@ def test_full_run_through_the_model_layer(corpus, monkeypatch):
     assert events[-1]["stage"] == "complete", events[-1]
     assert result["errors"] == {}
     steps = sorted(c["step"] for c in result["usage"]["by_step"])
-    assert steps == ["attack_graph", "hunting", "siem", "summary"]  # lab tests are official ones now: no model call
+    # SIEM queries come from pySigma; hunting needs verified steps, which the test model's filler has none of.
+    assert steps == ["attack_graph", "summary"]
 
     stored = [r for r in _usage_rows() if r["run_id"] == engine.ledger.run_id]
-    assert len(stored) == 4 and all(r["status"] == "ok" for r in stored)
+    assert len(stored) == 2 and all(r["status"] == "ok" for r in stored)
 
 
 def test_failed_step_is_reported_not_fatal(corpus, monkeypatch):

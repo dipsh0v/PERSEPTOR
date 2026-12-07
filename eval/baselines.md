@@ -214,3 +214,32 @@ too few fields with the clean events (no SourceImage for remote-thread events) a
 an `Image` filter for a System-log rule; the round now sends every meaningful field of the event and
 the log source's known fields, and records why a filter is rejected. "System Event Log Cleared"
 still fires once on the clean machine; its filter did not reduce that.
+
+## Phase 6: SIEM queries from pySigma, hunting rules as Sigma (2026-12-07, offline)
+
+The model's SIEM step is gone (64k–114k output tokens per eval run, and two runs where its JSON did not
+parse). The delivered rules are converted by pySigma backends; on Phase 4's 137 rules:
+
+| platform | backend | converted |
+|---|---|---|
+| Splunk | SPL, Sysmon + Windows pipelines | 137 / 137 |
+| Elastic | Lucene, ECS Windows pipeline | 137 / 137 |
+| Sentinel | KQL, Defender XDR tables → ASIM → SecurityEvent | 125 / 137 |
+| QRadar | AQL, IBM's backend ported to pySigma 1.x | 136 / 137 |
+
+- Sentinel's 12: 11 rules on the System, PowerShell script block and Sysmon remote-thread / pipe logs,
+  which Sentinel keeps in the `Event` table with the fields inside XML (no pySigma pipeline maps them),
+  and one that no table fits. They are listed with that reason, not given a guessed query.
+- QRadar's 1: a `|cased` value; AQL's LIKE on LOWER() cannot match case-sensitively.
+- Two bugs found on the way: pipelines rewrite the parsed rule in place, so each backend now gets its
+  own parse (a shared one leaked Splunk's `source=`/`EventCode` into QRadar's payload search); and
+  pySigma's `Pipeline` decorator is one singleton for every decorated function, so once pySigma's test
+  pipeline is imported (the rule checks use it), `sysmon_pipeline()` returns the test pipeline. The
+  Sysmon pipeline is built from its own mapping instead.
+
+Hunting: the model now writes 2–4 broader Sigma rules from the verified steps (checked like the
+detections) in place of four hand-written queries, and SigmaHQ's `rules-threat-hunting` rules that
+fire on events built from the steps are added without a model call. Those fire on 4 of the 14 eval
+reports (Net.EXE Execution, Suspicious Tasklist Discovery Command, DLL Call by Ordinal Via Rundll32,
+Curl.EXE Execution, CMD Shell Output Redirect), each quiet on the clean baseline. The model-written
+hunting rules are not yet measured on the eval set.

@@ -38,6 +38,11 @@ dependencies = [
     "pyyaml>=6.0",
     "python-dotenv>=1.0",
     "cryptography>=44.0",
+    "pysigma-backend-splunk==2.1.0",
+    "pysigma-backend-elasticsearch==2.1.1",
+    "pysigma-backend-kusto==1.0.1",
+    "pysigma-pipeline-windows==2.0.1",
+    "pysigma-pipeline-sysmon==2.0.0",
 ]
 
 [project.optional-dependencies]

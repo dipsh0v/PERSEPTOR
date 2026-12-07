@@ -42,17 +42,6 @@ class PromptTemplates:
         "- Use the selection + filter + condition pattern"
     )
 
-    SIEM_SPECIALIST_SYSTEM = (
-        "You are a SIEM platform specialist with deep expertise in:\n"
-        "- Splunk SPL (Search Processing Language) with tstats optimization\n"
-        "- IBM QRadar AQL (Ariel Query Language)\n"
-        "- Elasticsearch KQL/Lucene query syntax\n"
-        "- Microsoft Sentinel KQL (Kusto Query Language)\n\n"
-        "You produce syntactically correct, performance-optimized queries."
-    )
-
-    # ─── Chain-of-Thought User Prompts ───────────────────────────────────
-
     THREAT_SUMMARY_COT = """Write a structured intelligence briefing from the analysis of a threat report below: its
 context, the names it gives, and the attack steps with the report's own words.
 
@@ -194,88 +183,27 @@ Add a filter to each so it no longer fires on activity like the examples, withou
 - Update `falsepositives` to say what is filtered and what may still fire.
 Return every rule with its RULE number."""
 
-    SIEM_CONVERSION_COT = """Convert these Sigma rules to platform-specific SIEM queries using this process.
-You are a senior SOC engineer. Your queries will be DIRECTLY deployed in production SIEMs.
-BAD QUERIES CAUSE PERFORMANCE ISSUES AND ALERT FATIGUE — be precise and efficient.
+    HUNTING_RULES = """Write threat-hunting Sigma rules for the attack below. Hunting rules are not alerts: an analyst runs
+them over weeks of logs to find this behavior and its variants, so they are broader than the detection rules and
+are expected to return results to review.
 
-STEP 1 - PARSE SIGMA LOGIC:
-Understand: What fields are referenced? What operators are used?
-What is the detection condition logic? How many separate detection rules exist?
+STEPS
+{steps}
 
-STEP 2 - MAP FIELD NAMES:
-Sigma field -> Splunk field -> QRadar property -> Elastic field -> Sentinel table.column
+THE DETECTION RULES ALREADY WRITTEN (do not repeat them)
+{detections}
 
-STEP 3 - BUILD OPTIMIZED, PRODUCTION-READY QUERIES:
-CRITICAL RULES FOR QUERY QUALITY:
-- DO NOT combine all Sigma rules into a single massive monolithic query. Instead, create ONE focused query per Sigma rule or per logical detection group (max 3 related detections per query).
-- Each query should be SHORT (under 40 lines), READABLE, and MAINTAINABLE.
-- Use proper indentation and line breaks for readability.
-- Include comments explaining each detection section.
-- Splunk: Use proper index, sourcetype. Prefer simple search over tstats unless dealing with data model acceleration. Use `| where` for complex logic instead of cramming into search.
-- QRadar: Use correct AQL syntax, LIMIT results, efficient WHERE clauses. Use START/STOP for time ranges.
-- Elastic: Use proper index patterns, bool query with must/should/must_not. Return JSON DSL.
-- Sentinel: Use appropriate table (SecurityEvent, DeviceProcessEvents), clean KQL with let statements for readability.
-
-STEP 4 - ADD OPERATIONAL CONTEXT:
-For each query include:
-- A one-line description of what this query detects
-- Expected log sources and required data onboarding
-- Estimated noise level (low/medium/high) and tuning guidance
-
-SIGMA RULES:
-{sigma_rules}
-
-"""
-
-    # ─── Threat Hunting ──────────────────────────────────────────────────
-
-    THREAT_HUNTING_SYSTEM = (
-        "You are a senior threat hunter with deep expertise in proactive threat detection "
-        "across enterprise SIEM platforms. You build comprehensive, behavior-based hunting "
-        "queries that help analysts discover threats that evade signature-based detection.\n\n"
-        "PRINCIPLES:\n"
-        "- Hunting queries focus on BEHAVIORS, not just IoCs\n"
-        "- Each query should be a self-contained investigation playbook\n"
-        "- Include inline comments explaining each section\n"
-        "- Mark tunable thresholds and environment-specific values with [CUSTOMIZE]\n"
-        "- Queries must be syntactically correct and production-ready"
-    )
-
-    THREAT_HUNTING_GENERATION_COT = """Generate comprehensive threat hunting queries based on the threat report analysis.
-
-You are creating a SINGLE comprehensive hunting query per SIEM platform that covers the full behavioral
-footprint of this threat. These queries are for PROACTIVE HUNTING, not alerting — they cast a wider net
-than detection rules and help analysts discover variants and related activity.
-
-CONTEXT:
-- Threat Summary: {threat_summary}
-- Key TTPs: {ttps_summary}
-- Key IoCs context: {iocs_summary}
-
-STEP 1 - IDENTIFY HUNTABLE BEHAVIORS:
-What are the key behavioral patterns an analyst should hunt for?
-Think beyond exact IoC matches — focus on:
-- Process execution chains and parent-child relationships
-- Unusual network patterns (beaconing, rare domains, high-entropy DNS)
-- File system activity patterns (staging directories, temp file patterns)
-- Authentication anomalies (lateral movement, privilege escalation)
-- Persistence mechanism patterns
-
-STEP 2 - BUILD ONE COMPREHENSIVE QUERY PER PLATFORM:
-Each query should:
-- Cover multiple related behaviors in a single investigation query
-- Use inline comments (/* ... */ or // for Splunk, -- for QRadar/Sentinel) explaining each section
-- Mark values that analysts should customize with [CUSTOMIZE] tags
-- Include time-range recommendations
-- Use efficient query patterns (avoid full table scans)
-- Group related detections with OR logic within the query
-- Include a summary comment at the top explaining the hunting hypothesis
-
-STEP 3 - PLATFORM-SPECIFIC OPTIMIZATION:
-- Splunk: Use proper SPL with eval, stats, where. Use index= and sourcetype= specifications.
-- QRadar: Use AQL with proper property names, GROUPBY, HAVING for threshold-based hunting.
-- Elastic: Use KQL format with proper field names and boolean operators.
-- Sentinel: Use KQL with let statements, extend, summarize for correlation.
-
-"""
-
+RULES
+- Write 2 to 4 rules. Each hunts one behavior class of this attack across hosts: the tool or technique, not this
+  sample's exact strings. Keep the anchor the steps show (the binary, the telling flag, the parent-child pair, the
+  persistence location) and drop what only this intrusion had.
+- Every value a rule matches on must come from the steps' commands and observables, or be a value SigmaHQ rules
+  commonly use for this behavior (an executable name, a well-known flag or path).
+- Prefer the behaviors the detection rules could not cover tightly, and behaviors an attacker can vary.
+- Use SigmaHQ log sources and field names (process_creation with Image, CommandLine, ParentImage, OriginalFileName;
+  registry_set with TargetObject, Details; file_event with TargetFilename; network_connection with
+  DestinationHostname, DestinationPort, Image; ps_script with ScriptBlockText).
+- `level: low`, `status: experimental`, tags attack.<tactic> and attack.<technique id>, and a `description`
+  saying what to look for in the results. `falsepositives` names what will show up and must be ruled out.
+- `steps` lists the step numbers each rule would find.
+- `hypothesis`: one or two sentences: what the hunt assumes about the attacker and where it looks."""

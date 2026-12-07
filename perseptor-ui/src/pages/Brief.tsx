@@ -6,7 +6,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../store';
 import { fetchReports } from '../store/slices/reportsSlice';
-import { apiClient } from '../services/api';
+import { apiClient, HuntingRule } from '../services/api';
 import { buildBrief, CommunityRule, formatDate, leadSplit, Report, shortId, SigmaMatchResult, sourceLabel, Step, failuresOf } from '../lib/brief';
 import { CopyButton, Detections } from './Detections';
 import { Ticker } from '../ui/components';
@@ -18,6 +18,60 @@ const HUNT_PLATFORMS: Array<[string, string]> = [
   ['sentinel', 'Sentinel KQL'],
   ['qradar', 'QRadar AQL'],
 ];
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** One hunting rule: where it comes from, what it finds in the report, its volume on clean logs, and every SIEM. */
+const HuntRuleCard: React.FC<{ rule: HuntingRule }> = ({ rule }) => {
+  const [tab, setTab] = useState('sigma');
+  const platforms = HUNT_PLATFORMS.filter(([k]) => (rule.queries as any)[k]);
+  const text = tab === 'sigma' ? rule.yaml : (rule.queries as any)[tab] || '';
+  const c = rule.clean || {};
+  return (
+    <article className="panel hunt-rule">
+      <div className="hunt-head">
+        <h3 className="hunt-title">{rule.title}</h3>
+        <div className="det-tags">
+          {rule.source === 'sigmahq' ? (
+            <a className="chip" href={rule.link} target="_blank" rel="noreferrer" title={rule.path}>
+              SigmaHQ hunting rule ↗
+            </a>
+          ) : (
+            <span className="chip">Written for this report</span>
+          )}
+          {rule.finds_steps.length ? (
+            <span className="chip ok" title="Fires on the events this step of the report would leave">
+              finds step {rule.finds_steps.map(pad).join(', ')}
+            </span>
+          ) : (
+            <span className="chip" title="The events built from the report's steps do not show what it looks for">
+              not confirmed on the report's steps
+            </span>
+          )}
+          {c.status === 'hits' || c.status === 'clean' ? (
+            <span className="chip" title="Events it returns on a clean Windows 10 machine's logs: an idea of how much there is to review">
+              {c.hits} of {c.events} clean events
+            </span>
+          ) : null}
+        </div>
+      </div>
+      <div className="tabs" role="tablist" aria-label="Hunting rule format" style={{ borderBottom: '1px solid var(--line)' }}>
+        <button type="button" role="tab" className="tab" aria-selected={tab === 'sigma'} onClick={() => setTab('sigma')}>
+          Sigma
+        </button>
+        {platforms.map(([k, label]) => (
+          <button key={k} type="button" role="tab" className="tab" aria-selected={tab === k} onClick={() => setTab(k)}>
+            {label}
+          </button>
+        ))}
+        <span style={{ marginLeft: 'auto', padding: '6px 8px' }}>
+          <CopyButton text={text} />
+        </span>
+      </div>
+      <pre className="code" style={{ border: 0 }}>{text}</pre>
+    </article>
+  );
+};
 
 function download(name: string, text: string, type = 'text/plain') {
   const blob = new Blob([text], { type });
@@ -503,12 +557,27 @@ const BriefView: React.FC<{ report: Report }> = ({ report }) => {
                 Hunt
               </h2>
             </div>
-            {hunting.hunting_hypothesis && (
+            {(hunting.hypothesis || hunting.hunting_hypothesis) && (
               <p className="body" style={{ marginBottom: 18 }}>
-                <span>Hypothesis.</span> <span className="dim">{hunting.hunting_hypothesis}</span>
+                <span>Hypothesis.</span> <span className="dim">{hunting.hypothesis || hunting.hunting_hypothesis}</span>
               </p>
             )}
-            {HUNT_PLATFORMS.some(([k]) => (hunting as any)[k]?.query) ? (
+            {hunting.rules ? (
+              hunting.rules.length ? (
+                <div className="hunt-list">
+                  {hunting.rules.map((r) => (
+                    <HuntRuleCard key={`${r.source}-${r.title}`} rule={r} />
+                  ))}
+                  {!!hunting.rejected?.length && (
+                    <p className="mono dim" style={{ fontSize: 12 }}>
+                      {hunting.rejected.length} more drafted, left out: they failed the rule checks.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <p className="dim body">No hunting rule passed its checks for this report.</p>
+              )
+            ) : HUNT_PLATFORMS.some(([k]) => (hunting as any)[k]?.query) ? (
               <div className="panel">
                 <div className="tabs" role="tablist" aria-label="Hunting platform" style={{ borderBottom: '1px solid var(--line)' }}>
                   {HUNT_PLATFORMS.filter(([k]) => (hunting as any)[k]?.query).map(([k, label]) => (
@@ -527,7 +596,7 @@ const BriefView: React.FC<{ report: Report }> = ({ report }) => {
                 )}
               </div>
             ) : (
-              <p className="dim body">{failed('hunting') ? `Hunting queries failed: ${failed('hunting')!.reason}` : 'No hunting queries were generated for this report.'}</p>
+              <p className="dim body">{failed('hunting') ? `Hunting rules failed: ${failed('hunting')!.reason}` : 'No hunting rules were generated for this report.'}</p>
             )}
           </div>
         </div>

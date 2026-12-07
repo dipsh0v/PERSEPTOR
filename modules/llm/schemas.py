@@ -125,32 +125,9 @@ class FixedRules(BaseModel):
     rules: List[FixedRule]
 
 
-class SiemQuery(BaseModel):
-    description: str
-    query: str
-    notes: str
-
-
-class SiemQueries(BaseModel):
-    splunk: SiemQuery
-    qradar: SiemQuery
-    elastic: SiemQuery
-    sentinel: SiemQuery
-
-
-class HuntQuery(BaseModel):
-    query: str
-    description: str
-    recommended_timerange: str
-    expected_results: str
-
-
-class HuntingQueries(BaseModel):
-    hunting_hypothesis: str
-    splunk: HuntQuery
-    qradar: HuntQuery
-    elastic: HuntQuery
-    sentinel: HuntQuery
+class HuntingRules(BaseModel):
+    hypothesis: str = Field(description="What the hunt assumes about the attacker and where it looks")
+    rules: List[RuleDraft]
 
 
 # ─── Rule Lab ─────────────────────────────────────────────────────────────

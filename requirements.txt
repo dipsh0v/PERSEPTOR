@@ -38,6 +38,7 @@ certifi==2026.11.20 \
     #   httpcore
     #   httpx
     #   perseptor
+    #   pysigma-backend-kusto
     #   requests
     #   trafilatura
 cffi==2.1.1 ; platform_python_implementation != 'PyPy' \
@@ -999,6 +1000,32 @@ pypdfium2==5.15.2 \
 pysigma==1.5.1 \
     --hash=sha256:1e6e080bde31db6039eb5d87d43322bf416534f30048091c65038e88225b8200 \
     --hash=sha256:5f27ea435bc53480b43f9e385104c6df3d473715321d662a52a1fc283ab0b8db
+    # via
+    #   perseptor
+    #   pysigma-backend-elasticsearch
+    #   pysigma-backend-kusto
+    #   pysigma-backend-splunk
+    #   pysigma-pipeline-sysmon
+    #   pysigma-pipeline-windows
+pysigma-backend-elasticsearch==2.1.1 \
+    --hash=sha256:0bb514ae02445d2053d530bd732c8747ffac9184246d45f3fa2669d0862a5af4 \
+    --hash=sha256:0cfb6b8e7892591c3bc83ef4dea4c4ef5cf8fe9e53e27dc3b0e9112bb3427fa6
+    # via perseptor
+pysigma-backend-kusto==1.0.1 \
+    --hash=sha256:4c7d50bc230c82cc30cf35cdea1c381ca744b3194107e6419d0ba0cd8bfd1224 \
+    --hash=sha256:8b6a6763a2839b8bc75e333ea2bcb2f3bb07d98b46072a1bef602c1e9b504799
+    # via perseptor
+pysigma-backend-splunk==2.1.0 \
+    --hash=sha256:90da654b17c7a396ba23af14a29ed559c562ae5bb60c4ceda47cd9744dd3581c \
+    --hash=sha256:ca4d2d0e4c7f766a4daf551489ab20366578163e6ac838fc59bb6d3f2a1423e9
+    # via perseptor
+pysigma-pipeline-sysmon==2.0.0 \
+    --hash=sha256:84575bbde5dd891882306ca1f6ce16bdc592da2e511ac8960012af2efb9d120b \
+    --hash=sha256:a05c4f0d59602c4002bc0a1b9189508454f85ec397f5fd20294d3b56006bee54
+    # via perseptor
+pysigma-pipeline-windows==2.0.1 \
+    --hash=sha256:3f72bed56a4006332dca664836d35e880d7df6cad49971deaa24710711faba46 \
+    --hash=sha256:f62d1d5be64379dcb1584ea89cf3765732a25470b249f7ffac1fb9e2e2e19d80
     # via perseptor
 python-dateutil==4.0.0 \
     --hash=sha256:a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c \

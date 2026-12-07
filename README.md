@@ -30,9 +30,9 @@ It runs on your machine with your own OpenAI, Anthropic or Google key.
 | **Watchlist** | The attacker's indicators as CSV, for a SIEM lookup (indicators are not written as rules) |
 | **SigmaHQ comparison** | For each draft, the closest community rules and what they would add |
 | **Community picks** | For techniques without a draft, SigmaHQ rules you can deploy as they are |
-| **SIEM queries** | Splunk, QRadar, Elastic and Microsoft Sentinel translations of the drafts |
-| **Hunting queries** | Queries for looking back through existing logs |
-| **Atomic tests** | Red-team test cases that should make each rule fire |
+| **SIEM queries** | Every rule in Splunk, Elastic, Microsoft Sentinel and QRadar, converted by pySigma's backends rather than written by the model |
+| **Hunting rules** | Broader Sigma rules for looking back through existing logs, with the SigmaHQ hunting rules that fire on the report's steps, converted the same way |
+| **Atomic tests** | The official Atomic Red Team tests for each rule's technique, and whether they fire it |
 
 Reports are saved locally, so the Library and Coverage pages build up across runs.
 
@@ -177,6 +177,21 @@ python scripts/update_validation_data.py
 
 Without it the checks report "not available" and analysis works as before.
 
+## How queries are made
+
+SIEM queries are converted from the delivered rules by pySigma, with the pipelines that map Sigma's field names onto each platform. No model is involved, so a query says exactly what its rule says.
+
+| Platform | Backend and fields |
+|---|---|
+| **Splunk** | SPL; Windows rules on the Sysmon and Windows event log sources |
+| **Elastic** | Lucene on Elastic Common Schema fields (Winlogbeat, Elastic Agent) |
+| **Microsoft Sentinel** | KQL on the Defender XDR tables (`DeviceProcessEvents` and others), ASIM where XDR has no table, `SecurityEvent` for the Security log |
+| **QRadar** | AQL on QRadar properties, from IBM's backend ported to pySigma 1.x (`modules/siem/qradar.py`, MIT); fields QRadar has no property for are searched in the payload |
+
+A rule a platform cannot hold is listed with the reason instead of a guessed query. Sentinel keeps the System, PowerShell and Sysmon logs in its `Event` table with the fields inside XML, which no pySigma pipeline maps.
+
+Hunting rules come from two places. SigmaHQ's `rules-threat-hunting` rules that fire on events built from the report's steps are added without a model call. The model then writes two to four broader rules from the verified steps, and they pass the same checks as the detection rules. Each hunting rule shows which steps it finds and how many events it returns on the clean Windows baseline, as an idea of the volume to review.
+
 ## How indicators and techniques are found
 
 - **Indicators by pattern, not by the model.** Every hash, IP, URL, domain, e-mail, CVE, file name, path, registry key, hostname and Ethereum address in the text is found by pattern and refanged (`example[.]com` → `example.com`), with where it is in the text. Internal addresses, the publisher's own domain and reference sites are dropped. On the eval set this finds 99% of the labeled indicators before any model runs.
@@ -271,7 +286,7 @@ docker/
 
 ## License
 
-PERSEPTOR is MIT licensed. The rules in `Global_Sigma_Rules/` are SigmaHQ's, under the [Detection Rule License 1.1](Global_Sigma_Rules/LICENSE), with authors kept in each rule.
+PERSEPTOR is MIT licensed. `modules/siem/qradar.py` is ported from IBM's [pySigma-backend-QRadar-AQL](https://github.com/IBM/pySigma-backend-QRadar-AQL) (MIT, notice kept in the file). The rules in `Global_Sigma_Rules/` are SigmaHQ's, under the [Detection Rule License 1.1](Global_Sigma_Rules/LICENSE), with authors kept in each rule.
 
 ## Contact
 

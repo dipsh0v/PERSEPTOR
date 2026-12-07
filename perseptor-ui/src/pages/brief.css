@@ -810,3 +810,26 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* hunting rules */
+.hunt-list {
+  display: grid;
+  gap: 14px;
+}
+.hunt-head {
+  padding: 16px 18px 14px;
+}
+.hunt-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+.hunt-head .det-tags {
+  margin-top: 10px;
+}
+.hunt-rule .code {
+  max-height: 280px;
+  overflow: auto;
+}

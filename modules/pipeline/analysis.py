@@ -13,7 +13,6 @@ Model calls go through the run's Engine; its ledger holds what they cost, and ca
 (when the client goes away) stops the remaining calls.
 """
 
-import json
 import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -21,16 +20,14 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Dict, Generator, List, Optional
 
-from modules.ai_engine import (
-    hunting_queries,
-    summarize_threat_report,
-    translate_to_siem,
-)
+from modules.ai_engine import summarize_threat_report
 from modules.database import ReportRepository, TokenUsageRepository
 from modules.llm import Engine
 from modules.logging_config import get_logger
 from modules.graph import build_graph, digest
+from modules.hunting import hunt, summary as hunting_summary
 from modules.rule_writer import write_rules
+from modules.siem import PLATFORMS as SIEM_PLATFORMS, convert_rules
 from modules.validation.run import summary as validation_summary, validate_rules
 from modules.pipeline.fetch import FetchError, fetch_report, keep_source
 from modules.reading import Block, Document, read_pdf
@@ -42,7 +39,6 @@ logger = get_logger("pipeline.analysis")
 
 Event = Dict[str, object]
 MIN_TEXT_CHARS = 50
-SIEM_PLATFORMS = ("splunk", "qradar", "elastic", "sentinel")
 AI_TIMEOUT = 960  # seconds per model step (the call itself times out at 900)
 LOCAL_TIMEOUT = 120
 
@@ -163,30 +159,6 @@ def _public_analysis(analysis_data: dict) -> dict:
     }
 
 
-def _hunting_inputs(analysis_data: dict) -> tuple:
-    ttps = "; ".join(
-        f"{t.get('mitre_id', '')} {t.get('technique_name', '')}" if isinstance(t, dict) else str(t)
-        for t in analysis_data.get("ttps", [])[:15]
-    )
-    iocs = "; ".join(
-        f"{k}: {', '.join(str(x) for x in v[:5])}"
-        for k, v in analysis_data.get("indicators_of_compromise", {}).items()
-        if isinstance(v, list) and v
-    )
-    return ttps, iocs
-
-
-def _siem_from_ai(ai_siem) -> dict:
-    queries = {p: {"description": "", "query": "", "notes": ""} for p in SIEM_PLATFORMS}
-    if isinstance(ai_siem, dict):
-        for p in SIEM_PLATFORMS:
-            if p in ai_siem:
-                q = ai_siem[p].get("query", "")
-                q = json.dumps(q, indent=2) if isinstance(q, dict) else q if isinstance(q, str) else str(q)
-                queries[p] = {"description": ai_siem[p].get("description", ""), "query": q, "notes": ai_siem[p].get("notes", "")}
-    return queries
-
-
 @dataclass
 class _Run:
     """Everything a run produces, filled in step by step."""
@@ -202,7 +174,7 @@ class _Run:
     tactic_summary: dict = field(default_factory=dict)
     sigma_match: dict = field(default_factory=dict)
     sigma_matches: list = field(default_factory=list)
-    siem_queries: dict = field(default_factory=lambda: _siem_from_ai(None))
+    siem_queries: dict = field(default_factory=lambda: {p: {"description": "", "query": "", "notes": ""} for p in SIEM_PLATFORMS})
     hunting_queries: dict = field(default_factory=dict)
     atomic_tests: list = field(default_factory=list)
     errors: Dict[str, str] = field(default_factory=dict)  # step → why it produced nothing
@@ -331,28 +303,24 @@ def _compare(corpus_dir: str, run: _Run) -> Generator[Event, None, None]:
         yield event("sigma_match_done", 80, f"SigmaHQ comparison failed: {run.fail('sigma_match', e)}")
 
 
-def _queries(engine: Engine, run: _Run) -> Generator[Event, None, None]:
-    """SIEM translations of the drafts and hunting queries, in parallel."""
-    yield event("siem", 86, "Generating SIEM detection & hunting queries...")
-    drafts = run.all_sigma
-    ttps, iocs = _hunting_inputs(run.analysis_data)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        f_siem = pool.submit(translate_to_siem, drafts, engine) if len(drafts.strip()) >= 20 else None
-        f_hunt = pool.submit(hunting_queries, run.threat_summary, ttps, iocs, engine)
-        if f_siem is None:
-            yield event("siem_done", 91, "No Sigma drafts to translate")
-        else:
-            try:
-                run.siem_queries = _siem_from_ai(f_siem.result(timeout=AI_TIMEOUT))
-                yield event("siem_done", 91, "SIEM detection queries ready")
-            except Exception as e:
-                yield event("siem_done", 91, f"SIEM translation failed: {run.fail('siem', e)}")
+def _queries(source: Source, engine: Engine, run: _Run) -> Generator[Event, None, None]:
+    """The delivered rules in every SIEM (pySigma backends, no model), then the hunting rules."""
+    yield event("siem", 86, "Converting the rules to Splunk, Elastic, Sentinel and QRadar...")
+    if run.all_sigma.strip():
         try:
-            run.hunting_queries = f_hunt.result(timeout=AI_TIMEOUT) or {}
-            yield event("hunting_done", 95, "Threat hunting queries ready", {"hunting_queries": run.hunting_queries})
+            run.siem_queries = convert_rules(run.all_sigma)
+            notes = ", ".join(f"{p} {len(q['rules'])}/{len(q['rules']) + len(q['failed'])}" for p, q in run.siem_queries.items())
+            yield event("siem_done", 91, f"SIEM queries ready: {notes}")
         except Exception as e:
-            run.hunting_queries = {}
-            yield event("hunting_done", 95, f"Hunting queries failed: {run.fail('hunting', e)}")
+            yield event("siem_done", 91, f"SIEM conversion failed: {run.fail('siem', e)}")
+    else:
+        yield event("siem_done", 91, "No Sigma rules to convert")
+    try:
+        run.hunting_queries = hunt(run.attack_graph, source.text, run.all_sigma, engine, source.final_url or source.label)
+        yield event("hunting_done", 95, f"{hunting_summary(run.hunting_queries)} ready", {"hunting_queries": run.hunting_queries})
+    except Exception as e:
+        run.hunting_queries = {}
+        yield event("hunting_done", 95, f"Hunting rules failed: {run.fail('hunting', e)}")
 
 
 def _validate(source: Source, engine: Engine, run: _Run) -> Generator[Event, None, None]:
@@ -425,7 +393,7 @@ def analyze(source: Source, engine: Engine, corpus_dir: str) -> Generator[Event,
         lambda: _map_and_write(source, run),
         lambda: _compare(corpus_dir, run),
         lambda: _validate(source, engine, run),
-        lambda: _queries(engine, run),
+        lambda: _queries(source, engine, run),
     )
     for step in steps:
         if engine.ledger.cancelled:

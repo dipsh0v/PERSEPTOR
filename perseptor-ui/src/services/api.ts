@@ -120,6 +120,9 @@ export interface SIEMQuery {
   description: string;
   query: string;
   notes: string;
+  /** Per rule, from pySigma (reports since Phase 6); older reports have only the joined `query`. */
+  rules?: Array<{ title: string; query: string; backend: string }>;
+  failed?: Array<{ title: string; error: string }>;
 }
 
 export interface SIEMQueries {
@@ -136,7 +139,25 @@ export interface HuntingPlatformQuery {
   expected_results: string;
 }
 
+export interface HuntingRule {
+  title: string;
+  source: 'perseptor' | 'sigmahq';
+  path: string;
+  link: string;
+  yaml: string;
+  steps: number[];
+  finds_steps: number[];
+  clean: { status?: string; hits?: number; events?: number; reason?: string };
+  queries: Partial<Record<'splunk' | 'elastic' | 'sentinel' | 'qradar', string>>;
+  failed: Partial<Record<'splunk' | 'elastic' | 'sentinel' | 'qradar', string>>;
+}
+
 export interface HuntingQueries {
+  /** Hunting rules as Sigma (reports since Phase 6). */
+  hypothesis?: string;
+  rules?: HuntingRule[];
+  rejected?: Array<{ title: string; errors: string[] }>;
+  /** Model-written queries of older reports. */
   hunting_hypothesis?: string;
   splunk?: HuntingPlatformQuery;
   qradar?: HuntingPlatformQuery;
