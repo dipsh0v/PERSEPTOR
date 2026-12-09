@@ -183,7 +183,8 @@ export const Detections: React.FC<{
   onSelect: (key: string) => void;
   corpus?: { rules: number } | null;
   validation?: RuleValidation[];
-}> = ({ rules, steps, siem, selectedKey, onSelect, corpus, validation }) => {
+  reportId?: string;
+}> = ({ rules, steps, siem, selectedKey, onSelect, corpus, validation, reportId }) => {
   const [tab, setTab] = useState('rule');
   const selected = rules.find((r) => r.key === selectedKey) || rules[0];
   if (!selected) return <div className="panel empty">No rules were drafted for this report.</div>;
@@ -240,8 +241,8 @@ export const Detections: React.FC<{
           </div>
           <div className="b-actions">
             <CopyButton text={text} />
-            <Link className="btn" to="/lab" state={{ rule: selected.body }}>
-              Improve in Rule Lab
+            <Link className="btn" to="/lab" state={{ rule: selected.body, reportId }}>
+              Improve with the agent
             </Link>
           </div>
         </div>

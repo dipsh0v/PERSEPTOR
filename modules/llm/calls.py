@@ -194,6 +194,68 @@ async def _attempt(
     return result.output
 
 
+async def run_agent_async(
+    engine: Engine,
+    step: str,
+    output_type: Type[T],
+    instructions: str,
+    prompt: Prompt,
+    tools: Sequence[Any],
+    max_requests: int = 12,
+    effort: str = "medium",
+    message_history: Optional[list] = None,
+) -> T:
+    """A model run that may call tools, at most `max_requests` model requests, within the run's budget.
+    One ledger entry covers the whole run. Not retried: the tools it called would be called again."""
+    ledger = engine.ledger
+    ledger.check(step)
+    model_name = engine.model_for(False)
+    agent = Agent(
+        build_model(engine, model_name), output_type=ToolOutput(output_type) if output_type is not str else str,
+        instructions=instructions, tools=list(tools), retries={"output": OUTPUT_RETRIES, "tool": 2},
+    )
+    priced = engine.provider != "ollama" and engine.override is None
+    remaining = ledger.remaining_usd() if priced else None
+    started = time.perf_counter()
+    call = Call(step=step, model=model_name, status="ok")
+    token = CancellationToken()
+    unregister = ledger.on_cancel(token.cancel)
+    try:
+        result = await agent.run(
+            prompt,
+            message_history=message_history,
+            model_settings={"max_tokens": LOCAL_MAX_OUTPUT_TOKENS if engine.provider == "ollama" else 16000,
+                            "thinking": THINKING.get(effort, False)},
+            usage_limits=UsageLimits(request_limit=max_requests, **({"cost_limit": remaining} if remaining is not None else {})),
+            timeout=CALL_TIMEOUT_S,
+            cancellation_token=token,
+        )
+    except Exception as e:  # noqa: BLE001
+        err = _classify(e, model_name, step)
+        if isinstance(e, pai.UsageLimitExceeded) and "request" in str(e).lower():
+            err = LLMError("steps", f"{model_name} used all {max_requests} steps without finishing", step, model_name)
+        call.status, call.error, call.seconds = err.reason, str(err), time.perf_counter() - started
+        ledger.add(call)
+        logger.warning(f"{step} failed on {model_name}: {err}")
+        raise err from e
+    finally:
+        unregister()
+    usage = result.usage
+    call.input_tokens = usage.input_tokens or 0
+    call.output_tokens = usage.output_tokens or 0
+    call.cache_read_tokens = usage.cache_read_tokens or 0
+    call.reasoning_tokens = usage.output_reasoning_tokens or 0
+    call.cost_usd = _cost(result.all_messages())
+    call.seconds = time.perf_counter() - started
+    ledger.add(call)
+    logger.info(f"{step} on {model_name}: {usage.requests} requests, {call.input_tokens} in / {call.output_tokens} out")
+    return result.output
+
+
+def run_agent(engine: Engine, step: str, output_type: Type[T], instructions: str, prompt: Prompt, tools: Sequence[Any], **kwargs) -> T:
+    return asyncio.run(run_agent_async(engine, step, output_type, instructions, prompt, tools, **kwargs))
+
+
 def run(engine: Engine, step: str, output_type: Type[T], instructions: str, prompt: Prompt, **kwargs) -> T:
     """Synchronous wrapper for worker threads (each call gets its own event loop)."""
     return asyncio.run(run_async(engine, step, output_type, instructions, prompt, **kwargs))

@@ -1,0 +1,151 @@
+/* agent mode: trace, before/after, answers */
+.agent-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.agent-rule {
+  min-height: 220px;
+  font: 13px/1.55 var(--mono);
+}
+.agent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+}
+.agent-actions .btn {
+  margin-left: auto;
+}
+.agent-enrich {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  max-width: 62ch;
+  margin-top: 10px;
+  cursor: pointer;
+}
+.agent-enrich input {
+  margin-top: 3px;
+  accent-color: var(--signal);
+}
+
+.agent-trace {
+  list-style: none;
+  margin: 0;
+  padding: 0 18px 14px;
+  display: grid;
+  gap: 2px;
+  font-size: 13px;
+}
+.agent-trace li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: baseline;
+  padding: 7px 0;
+  border-top: 1px solid var(--line-2);
+}
+.agent-trace li.live {
+  color: var(--muted);
+}
+.agent-trace li.err .agent-res {
+  color: var(--amber);
+}
+.agent-n {
+  color: var(--signal);
+  font-size: 11px;
+}
+.agent-args {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.agent-res {
+  font-size: 11px;
+  text-align: right;
+  max-width: 36ch;
+}
+
+.agent-result {
+  border-top: 1px solid var(--line);
+  padding: 18px;
+  display: grid;
+  gap: 12px;
+}
+.agent-verdict {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.agent-compare {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+.agent-side {
+  border: 1px solid var(--line-2);
+  padding: 12px 14px;
+}
+.agent-side .det-tags {
+  margin-top: 8px;
+}
+.agent-changes {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.agent-result .code {
+  max-height: 420px;
+  overflow: auto;
+}
+.agent-out {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.agent-cost {
+  font-size: 11px;
+}
+
+.agent.ask {
+  display: grid;
+  gap: 14px;
+}
+.agent-turn {
+  padding: 16px 18px;
+  display: grid;
+  gap: 10px;
+}
+.agent-quotes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+}
+.agent-quotes li {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+.agent-quotes .chip {
+  font-size: 11px;
+  padding: 3px 7px;
+  flex: none;
+}
+@media (max-width: 640px) {
+  .agent-trace li {
+    grid-template-columns: 24px minmax(0, 1fr);
+  }
+  .agent-res {
+    grid-column: 2;
+    text-align: left;
+  }
+}

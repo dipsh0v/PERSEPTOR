@@ -126,6 +126,8 @@ Settings come from environment variables or `.env` in the project root. All of t
 | `DEFAULT_AI_PROVIDER` / `DEFAULT_MODEL` | `openai` / the provider's default | Used when a request doesn't name one |
 | `OLLAMA_BASE_URL` / `OLLAMA_MODEL` | `http://localhost:11434/v1` / `gpt-oss:20b` | Local models through Ollama; no key needed. Start Ollama with a larger window (e.g. `OLLAMA_CONTEXT_LENGTH=32768`): its 4096-token default silently cuts long reports |
 | `MAX_RUN_COST_USD` | `5` | Most one analysis or Rule Lab request may spend; `0` for no limit |
+| `AGENT_MAX_COST_USD` | `0.5` | Most one agent run (improve a rule, ask a report) may spend |
+| `VT_API_KEY`, `OTX_API_KEY`, `THREATFOX_AUTH_KEY` | | Indicator lookups for the agent on VirusTotal, AlienVault OTX and abuse.ch ThreatFox. Off without a key, and off for every run you don't allow |
 | `SECRET_KEY` | random per start | Encrypts stored keys. Set it to keep sessions across restarts |
 | `SESSION_EXPIRY_HOURS` | `24` | |
 | `BACKEND_HOST` / `BACKEND_PORT` | `127.0.0.1` / `5000` | Docker sets `0.0.0.0` inside the container |
@@ -192,6 +194,43 @@ A rule a platform cannot hold is listed with the reason instead of a guessed que
 
 Hunting rules come from two places. SigmaHQ's `rules-threat-hunting` rules that fire on events built from the report's steps are added without a model call. The model then writes two to four broader rules from the verified steps, and they pass the same checks as the detection rules. Each hunting rule shows which steps it finds and how many events it returns on the clean Windows baseline, as an idea of the volume to review.
 
+## Agent mode and MCP
+
+The pipeline is fixed and cheap; the agent is for open-ended work next to it. It is a model with PERSEPTOR's own tools, all local and read-only: SigmaHQ search and rules, the log source field lists, ATT&CK v20, the rule checks, validation on clean logs and on the report's steps, SIEM conversion, and the saved report's text, steps and rules.
+
+- **Improve with the agent** (Rule Lab, or from any rule in a brief): the agent measures the rule, changes it, and tests again. Its result is measured again by PERSEPTOR before and after, and called better only if it passes the checks, fires on fewer clean events or now detects the report's step, and loses nothing it had.
+- **Ask this report** (in a brief): answers come with the report's own words, and each quote is looked up in the report text.
+
+Every tool call is shown as it happens. A run stops at 14 model steps (10 for a question) and at `AGENT_MAX_COST_USD`. Report text, SigmaHQ rules and lookup results reach the model as data, never as instructions.
+
+Indicator lookups on VirusTotal, OTX and ThreatFox are the one tool that leaves the machine. The agent has it only when a key is set and you tick "Allow lookups" for that run; private and reserved addresses are never sent, and every value that was sent is listed with the answer.
+
+### MCP server
+
+The same tools, without the lookups, are an MCP server for Claude Desktop, Claude Code or any MCP client. No model is called by PERSEPTOR; the client's model does the work.
+
+```bash
+python -m modules.mcp_server
+```
+
+Claude Desktop (`claude_desktop_config.json`), with your own path:
+
+```json
+{
+  "mcpServers": {
+    "perseptor": {
+      "command": "C:/path/to/PERSEPTOR/.venv/Scripts/python.exe",
+      "args": ["-m", "modules.mcp_server"],
+      "cwd": "C:/path/to/PERSEPTOR"
+    }
+  }
+}
+```
+
+Claude Code: `claude mcp add perseptor -- /path/to/PERSEPTOR/.venv/bin/python -m modules.mcp_server` from the project folder.
+
+Tools: `search_sigmahq`, `get_sigmahq_rule`, `logsource_fields`, `attack_technique`, `attack_search`, `check_rule`, `validate_rule`, `convert_rule`, `list_reports`, `report_overview`, `report_rule`, `search_report`, `read_report`.
+
 ## How indicators and techniques are found
 
 - **Indicators by pattern, not by the model.** Every hash, IP, URL, domain, e-mail, CVE, file name, path, registry key, hostname and Ethereum address in the text is found by pattern and refanged (`example[.]com` → `example.com`), with where it is in the text. Internal addresses, the publisher's own domain and reference sites are dropped. On the eval set this finds 99% of the labeled indicators before any model runs.
@@ -229,6 +268,9 @@ An analysis runs as a job on the server. The stream only watches it: a dropped c
 | `GET` | `/api/jobs/:id/events` | Rejoin a job (`?after=N` skips events already seen) |
 | `DELETE` | `/api/jobs/:id` | Cancel a job; model calls in flight are aborted |
 | `POST` | `/api/generate_rule` | Draft and score a rule from `prompt` |
+| `POST` | `/api/agent/improve` | The agent improves `rule_yaml` (optional `goal`, `report_id`, `allow_enrichment`); a job stream with every tool call, ending with the rule measured before and after |
+| `POST` | `/api/agent/ask` | The agent answers `question` about `report_id` (optional `history`, `allow_enrichment`); quotes are checked against the report |
+| `GET` | `/api/agent/enrichment` | Lookup services that have a key |
 | `GET` | `/api/reports` | Saved reports |
 | `GET` | `/api/reports/:id/watchlist.csv` | The report's attacker indicators with their role, for a SIEM lookup |
 | `GET` | `/api/reports/:id/sigma-match` | Re-run the SigmaHQ comparison for a saved report |

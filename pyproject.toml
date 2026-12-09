@@ -43,6 +43,7 @@ dependencies = [
     "pysigma-backend-kusto==1.0.1",
     "pysigma-pipeline-windows==2.0.1",
     "pysigma-pipeline-sysmon==2.0.0",
+    "mcp==2.3.0",
 ]
 
 [project.optional-dependencies]

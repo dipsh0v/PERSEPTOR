@@ -10,6 +10,7 @@ import { apiClient, HuntingRule } from '../services/api';
 import { buildBrief, CommunityRule, formatDate, leadSplit, Report, shortId, SigmaMatchResult, sourceLabel, Step, failuresOf } from '../lib/brief';
 import { CopyButton, Detections } from './Detections';
 import { Ticker } from '../ui/components';
+import { AskAgent } from '../ui/Agent';
 import './brief.css';
 
 const HUNT_PLATFORMS: Array<[string, string]> = [
@@ -464,7 +465,7 @@ const BriefView: React.FC<{ report: Report }> = ({ report }) => {
               {sigmaCount} drafts · {inSigmaHQ} overlap SigmaHQ · {sigmaCount - inSigmaHQ} new
             </span>
           </div>
-          <Detections rules={rules} steps={steps} siem={siem} selectedKey={ruleKey} onSelect={setRuleKey} corpus={match?.corpus} validation={(report as any).validation} />
+          <Detections rules={rules} steps={steps} siem={siem} selectedKey={ruleKey} onSelect={setRuleKey} corpus={match?.corpus} validation={(report as any).validation} reportId={report.id} />
         </div>
       </section>
 
@@ -601,6 +602,21 @@ const BriefView: React.FC<{ report: Report }> = ({ report }) => {
           </div>
         </div>
       </section>
+
+      {/* ask */}
+      {report.id && (
+        <section className="b-sec" aria-labelledby="ask-h">
+          <div className="b-wrap">
+            <div className="b-sec-head">
+              <h2 id="ask-h" className="h-block" style={{ fontSize: 40 }}>
+                Ask this report
+              </h2>
+              <span className="lbl">agent · answers quote the report, and each quote is checked</span>
+            </div>
+            <AskAgent reportId={report.id} />
+          </div>
+        </section>
+      )}
 
       {/* tests */}
       {tests.length > 0 && (

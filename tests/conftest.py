@@ -61,3 +61,38 @@ def client():
 
     with TestClient(perseptor_app.app) as c:
         yield c
+
+
+@pytest.fixture
+def validation_data(tmp_path, monkeypatch):
+    """A tiny clean baseline (two rundll32 starts, one registry write) and Atomic Red Team index."""
+    import gzip
+    import json
+
+    from modules.validation import data
+    from modules.validation.engine import SYSMON
+
+    base = tmp_path / "baseline"
+    base.mkdir()
+    rows = [
+        {"ch": SYSMON, "id": 1, "p": "", "d": {"Image": "C:\\Windows\\System32\\rundll32.exe", "CommandLine": "rundll32.exe shell32.dll,Control_RunDLL", "ParentImage": "C:\\Windows\\explorer.exe"}},
+        {"ch": SYSMON, "id": 1, "p": "", "d": {"Image": "C:\\Windows\\System32\\rundll32.exe", "CommandLine": "rundll32.exe comsvcs.dll MiniDump 1 x full", "ParentImage": "C:\\Program Files\\Backup\\agent.exe"}},
+        {"ch": SYSMON, "id": 13, "p": "", "d": {"TargetObject": "HKLM\\x"}},
+    ]
+    with gzip.open(base / "test.jsonl.gz", "wt", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r) + "\n")
+    (tmp_path / "manifest.json").write_text(json.dumps({"baseline": {"events": 3}}))
+    (tmp_path / "atomics.json").write_text(json.dumps({"T1003.001": [
+        {"guid": "g1", "name": "Dump LSASS with comsvcs", "platforms": ["windows"], "executor": "powershell", "elevation": True,
+         "command": "rundll32.exe C:\\windows\\System32\\comsvcs.dll, MiniDump #{pid} #{out} full", "cleanup": "del #{out}",
+         "inputs": {"pid": "624", "out": "C:\\Temp\\l.dmp"}},
+        {"guid": "g2", "name": "Mimikatz", "platforms": ["windows"], "executor": "command_prompt", "elevation": True,
+         "command": "mimikatz.exe sekurlsa::logonpasswords", "cleanup": "", "inputs": {}},
+    ]}))
+    monkeypatch.setattr(data, "DATA", str(tmp_path))
+    data._load_split.cache_clear()
+    data.atomics.cache_clear()
+    yield tmp_path
+    data._load_split.cache_clear()
+    data.atomics.cache_clear()

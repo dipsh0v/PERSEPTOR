@@ -1,12 +1,9 @@
 """Rule validation: the Sigma evaluator, events built from the report, clean logs, Atomic Red Team, the FP round."""
 
-import gzip
-import json
 
 import pytest
 
 from modules.graph import VerifiedStep
-from modules.validation import data
 from modules.validation.checks import atomic_check, events_for_command, events_for_step, fp_check, tp_check
 from modules.validation.engine import SYSMON, compile_rule
 
@@ -95,34 +92,6 @@ def test_tp_detects_or_is_not_confirmed():
 
 
 # ─── clean logs and Atomic Red Team, from small fixtures ──────────────────
-
-
-@pytest.fixture
-def validation_data(tmp_path, monkeypatch):
-    base = tmp_path / "baseline"
-    base.mkdir()
-    rows = [
-        {"ch": SYSMON, "id": 1, "p": "", "d": {"Image": "C:\\Windows\\System32\\rundll32.exe", "CommandLine": "rundll32.exe shell32.dll,Control_RunDLL", "ParentImage": "C:\\Windows\\explorer.exe"}},
-        {"ch": SYSMON, "id": 1, "p": "", "d": {"Image": "C:\\Windows\\System32\\rundll32.exe", "CommandLine": "rundll32.exe comsvcs.dll MiniDump 1 x full", "ParentImage": "C:\\Program Files\\Backup\\agent.exe"}},
-        {"ch": SYSMON, "id": 13, "p": "", "d": {"TargetObject": "HKLM\\x"}},
-    ]
-    with gzip.open(base / "test.jsonl.gz", "wt", encoding="utf-8") as f:
-        for r in rows:
-            f.write(json.dumps(r) + "\n")
-    (tmp_path / "manifest.json").write_text(json.dumps({"baseline": {"events": 3}}))
-    (tmp_path / "atomics.json").write_text(json.dumps({"T1003.001": [
-        {"guid": "g1", "name": "Dump LSASS with comsvcs", "platforms": ["windows"], "executor": "powershell", "elevation": True,
-         "command": "rundll32.exe C:\\windows\\System32\\comsvcs.dll, MiniDump #{pid} #{out} full", "cleanup": "del #{out}",
-         "inputs": {"pid": "624", "out": "C:\\Temp\\l.dmp"}},
-        {"guid": "g2", "name": "Mimikatz", "platforms": ["windows"], "executor": "command_prompt", "elevation": True,
-         "command": "mimikatz.exe sekurlsa::logonpasswords", "cleanup": "", "inputs": {}},
-    ]}))
-    monkeypatch.setattr(data, "DATA", str(tmp_path))
-    data._load_split.cache_clear()
-    data.atomics.cache_clear()
-    yield tmp_path
-    data._load_split.cache_clear()
-    data.atomics.cache_clear()
 
 
 def test_fp_on_clean_logs(validation_data):

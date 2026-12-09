@@ -13,7 +13,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Dict, Generator, List, Optional
+from typing import Callable, Dict, Generator, List, Optional
 
 from modules.database import JobRepository
 from modules.llm import Engine
@@ -104,6 +104,18 @@ class JobStore:
         self._ensure_watchdog()
         return job
 
+    def start_task(self, label: str, engine: Engine, work: Callable[[Callable[[dict], None]], dict]) -> Job:
+        """A job that runs `work(emit)` instead of the pipeline (agent runs). `work` reports progress through
+        emit and returns the result, which becomes the "complete" event's data."""
+        job = Job(id=str(uuid.uuid4()), label=label, engine=engine)
+        job.unwatched_since = time.time()
+        with self._lock:
+            self._jobs[job.id] = job
+        _store(JobRepository.create, job)
+        threading.Thread(target=self._run_task, args=(job, work), name=f"task-{job.id[:8]}", daemon=True).start()
+        self._ensure_watchdog()
+        return job
+
     def get(self, job_id: str) -> Optional[Job]:
         with self._lock:
             return self._jobs.get(job_id)
@@ -136,6 +148,33 @@ class JobStore:
             job.emit(pipeline.event("error", 0, str(e)))
         job.finish(status, lambda j: _store(JobRepository.finish, j))
         logger.info(f"Job {job.id} {status}")
+
+    def _run_task(self, job: Job, work: Callable) -> None:
+        from modules.llm import LLMError
+
+        def emit(e: dict) -> None:
+            job.emit({"progress": 50, **e})
+
+        status = "error"
+        try:
+            result = work(emit)
+            result["usage"] = job.engine.ledger.summary()
+            job.emit({"stage": "complete", "progress": 100, "message": "Done", "data": result})
+            status = "complete"
+        except LLMError as e:
+            status = "cancelled" if e.reason == "cancelled" else "error"
+            job.emit({"stage": status, "progress": 100, "message": str(e), "data": {"usage": job.engine.ledger.summary()}})
+        except Exception as e:  # noqa: BLE001 - the client gets a message, not a hung stream
+            logger.error(f"Task {job.id} crashed: {e}")
+            job.emit({"stage": "error", "progress": 100, "message": str(e) or type(e).__name__})
+        try:
+            from modules.database import TokenUsageRepository
+
+            TokenUsageRepository.record_run(job.engine.provider, job.engine.ledger.summary(), "agent")
+        except Exception as e:
+            logger.error(f"Could not store model usage: {e}")
+        job.finish(status, lambda j: _store(JobRepository.finish, j))
+        logger.info(f"Task {job.id} {status}")
 
     def _ensure_watchdog(self) -> None:
         with self._lock:

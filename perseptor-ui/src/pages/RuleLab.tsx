@@ -2,11 +2,12 @@
  * Rule Lab: describe a detection (or bring one from a brief), get a scored draft, keep the good ones.
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../store';
 import { deleteRule, fetchRules, generateRule, setGenerationPrompt } from '../store/slices/rulesSlice';
 import { toYaml } from '../lib/yaml';
+import { ImproveAgent } from '../ui/Agent';
 
 const pct = (v: number | undefined) => (v == null ? 0 : Math.round(v <= 1 ? v * 100 : v));
 const label = (k: string) => k.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
@@ -23,14 +24,21 @@ const RuleLab: React.FC = () => {
   const { generationPrompt, generatedRule, generating, generationError, rules } = useAppSelector((s) => s.rules);
   const isConnected = useAppSelector((s) => s.settings.isConnected);
   const [open, setOpen] = useState<string | null>(null);
+  const incoming = (location.state || {}) as { prompt?: string; rule?: string; reportId?: string };
+  const [agentRule, setAgentRule] = useState(incoming.rule || '');
+  const agentRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     dispatch(fetchRules());
-    const st = (location.state || {}) as { prompt?: string; rule?: string };
-    if (st.rule) dispatch(setGenerationPrompt(`Review this Sigma rule, fix its weaknesses and return an improved version:\n\n${st.rule}`));
-    else if (st.prompt) dispatch(setGenerationPrompt(st.prompt));
+    if (incoming.prompt && !incoming.rule) dispatch(setGenerationPrompt(incoming.prompt));
+    if (incoming.rule) agentRef.current?.scrollIntoView({ block: 'start' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const improve = (ruleYaml: string) => {
+    setAgentRule(ruleYaml);
+    agentRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   useEffect(() => {
     if (generatedRule) dispatch(fetchRules());
@@ -52,7 +60,7 @@ const RuleLab: React.FC = () => {
           <h1 className="h-page">
             Rule Lab <span className="serif dim">· describe it, we draft and grade it.</span>
           </h1>
-          <p className="body dim page-intro">Write what you want to catch in plain words, or paste a rule to have it reviewed. Every draft is scored and saved below.</p>
+          <p className="body dim page-intro">Write what you want to catch in plain words and get a scored draft, or give the agent a rule to measure and improve.</p>
         </div>
       </div>
 
@@ -104,9 +112,14 @@ const RuleLab: React.FC = () => {
               <h2 className="lbl" style={{ color: 'var(--bone)' }}>
                 {g.rule?.title || 'Draft'}
               </h2>
-              <button type="button" className="btn" onClick={() => navigator.clipboard?.writeText(yaml)}>
-                Copy YAML
-              </button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" className="btn" onClick={() => improve(yaml)}>
+                  Improve with the agent
+                </button>
+                <button type="button" className="btn" onClick={() => navigator.clipboard?.writeText(yaml)}>
+                  Copy YAML
+                </button>
+              </div>
             </header>
             <pre className="code" style={{ border: 0, maxHeight: 560 }}>
               {yaml}
@@ -204,6 +217,10 @@ const RuleLab: React.FC = () => {
           </div>
         </div>
       )}
+
+      <div ref={agentRef} style={{ marginTop: 32, scrollMarginTop: 80 }}>
+        <ImproveAgent initialRule={agentRule} reportId={agentRule === incoming.rule ? incoming.reportId : undefined} />
+      </div>
 
       <section style={{ marginTop: 56 }}>
         <div className="page-head" style={{ margin: '0 0 16px' }}>
