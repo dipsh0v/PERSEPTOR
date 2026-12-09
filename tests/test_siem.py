@@ -141,3 +141,11 @@ def test_sigmahq_hunting_rules_that_fire_on_the_steps(corpus):
 
 def test_no_verified_steps_no_hunt():
     assert hunting.hunt({"steps": []}, "", "", engine=object()) == {"hypothesis": "", "rules": [], "rejected": []}
+
+
+def test_case_sensitive_rules_are_not_given_a_case_blind_query():
+    rule = _rule("{category: process_creation, product: windows}", "  selection:\n    Image|endswith|cased: '\\CmD.eXe'\n  condition: selection")
+    out = convert_rule(rule)
+    for platform in ("splunk", "elastic", "sentinel"):
+        assert not out[platform]["query"] and "|cased" in out[platform]["error"]
+    assert "Case-sensitive" in out["qradar"]["error"]

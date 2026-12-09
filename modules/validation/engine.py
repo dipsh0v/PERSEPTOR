@@ -24,7 +24,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 from sigma.collection import SigmaCollection
 from sigma.conditions import ConditionAND, ConditionFieldEqualsValueExpression, ConditionNOT, ConditionOR, ConditionValueExpression
 from sigma.types import (
-    SigmaBool, SigmaCIDRExpression, SigmaCompareExpression, SigmaExists, SigmaExpansion, SigmaFieldReference, SigmaNull,
+    SigmaBool, SigmaCasedString, SigmaCIDRExpression, SigmaCompareExpression, SigmaExists, SigmaExpansion, SigmaFieldReference, SigmaNull,
     SigmaNumber, SigmaRegularExpression, SigmaRegularExpressionFlag, SigmaString, SpecialChars,
 )
 
@@ -211,7 +211,7 @@ def _value_matches(actual, expected, search: bool = False) -> bool:
 
 
 @lru_cache(maxsize=4096)
-def _pattern_for(parts: tuple) -> re.Pattern:
+def _pattern_for(parts: tuple, cased: bool = False) -> re.Pattern:
     out = []
     for p in parts:
         if p == SpecialChars.WILDCARD_MULTI:
@@ -222,11 +222,12 @@ def _pattern_for(parts: tuple) -> re.Pattern:
             out.append(re.escape(p))
         else:  # a placeholder: matches anything
             out.append(".*")
-    return re.compile("".join(out), re.IGNORECASE | re.DOTALL)
+    return re.compile("".join(out), re.DOTALL if cased else re.IGNORECASE | re.DOTALL)
 
 
 def _pattern(s: SigmaString) -> re.Pattern:
-    return _pattern_for(tuple(p if isinstance(p, (str, SpecialChars)) else None for p in s.s))
+    """Sigma strings match in any case, unless the rule says `|cased`."""
+    return _pattern_for(tuple(p if isinstance(p, (str, SpecialChars)) else None for p in s.s), isinstance(s, SigmaCasedString))
 
 
 def evaluate(rule: CompiledRule, events, limit: Optional[int] = None) -> List[dict]:

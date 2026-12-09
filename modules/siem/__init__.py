@@ -116,6 +116,21 @@ def _clean(message: str) -> str:
     return re.sub(r"\s+", " ", message).strip()[:240]
 
 
+# These backends accept `|cased` but write a query that matches any case (Splunk's search, Elastic's
+# .caseless fields, KQL's endswith), so a case-sensitive rule would fire on every spelling.
+IGNORES_CASED = ("splunk", "elastic", "sentinel")
+CASED_NOTE = ("the rule matches case-sensitively ('|cased') and this backend's query would match any case, "
+              "so it would fire on every spelling; write this one by hand")
+
+
+def _uses_cased(node) -> bool:
+    if isinstance(node, dict):
+        return any(("|cased" in str(k)) or _uses_cased(v) for k, v in node.items())
+    if isinstance(node, list):
+        return any(_uses_cased(v) for v in node)
+    return False
+
+
 def convert_rule(rule_yaml: str) -> Dict[str, dict]:
     """One rule in every platform: {"query", "backend", "error"}."""
     try:
@@ -124,8 +139,12 @@ def convert_rule(rule_yaml: str) -> Dict[str, dict]:
     except Exception as e:
         return {p: {"query": "", "backend": "", "error": f"not a valid Sigma rule: {_clean(e)}"} for p in PLATFORMS}
     ls = (doc.get("logsource") or {}) if isinstance(doc, dict) else {}
+    cased = isinstance(doc, dict) and _uses_cased(doc.get("detection"))
     out = {}
     for platform in PLATFORMS:
+        if cased and platform in IGNORES_CASED:
+            out[platform] = {"query": "", "backend": "", "error": CASED_NOTE}
+            continue
         errors = []
         for name, make in BACKENDS[platform]:
             try:

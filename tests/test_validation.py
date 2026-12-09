@@ -126,3 +126,11 @@ def test_noisy_rule_gets_one_filter_round(validation_data, monkeypatch):
     assert out.fp_fixed == 1
     assert out.results[0]["fp"]["status"] == "clean" and out.results[0]["fp_fixed_from"] == 2
     assert "filter_cpl" in out.rules_yaml
+
+
+def test_cased_modifier_is_case_sensitive():
+    rule = compile_rule("title: t\nlogsource: {category: process_creation, product: windows}\n"
+                        "detection:\n  s:\n    Image|endswith|cased: '\\CmD.eXe'\n  condition: s\n")
+    assert rule.matches(_proc("C:\\Windows\\System32\\CmD.eXe", ""))
+    assert not rule.matches(_proc("C:\\Windows\\System32\\cmd.exe", ""))
+    assert compile_rule(LSASS).matches(_proc("C:\\WINDOWS\\RUNDLL32.EXE", "COMSVCS MINIDUMP"))  # the default ignores case

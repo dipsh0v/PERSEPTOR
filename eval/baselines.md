@@ -243,3 +243,21 @@ fire on events built from the steps are added without a model call. Those fire o
 reports (Net.EXE Execution, Suspicious Tasklist Discovery Command, DLL Call by Ordinal Via Rundll32,
 Curl.EXE Execution, CMD Shell Output Redirect), each quiet on the clean baseline. The model-written
 hunting rules are not yet measured on the eval set.
+
+## Phase 7: agent runs with a real model (2026-12-09, claude-haiku-5-5, $0.018)
+
+Improve, on "Mixed-Case Process Names Used To Evade Detection" (19 of 2,293 clean process starts; the
+Phase 5 FP round only got it to 16): 10 tool calls (validate, check, two SigmaHQ searches, ATT&CK,
+log source fields, convert, check and validate again), $0.011. Measured by PERSEPTOR afterwards:
+passes the checks, 19 → 0 clean events. The agent found why: the rule matched `Image|endswith|cased`
+and the Splunk, Elastic and Sentinel backends drop `|cased`, so their queries fired on every cmd.exe;
+it rewrote the rule with case-sensitive regexes and a filter for the normal spellings.
+Checking that claim found two real bugs, both fixed: the validation evaluator also ignored `|cased`
+(the 19 clean hits were its own mistake), and SIEM conversion now refuses a case-blind query for a
+`|cased` rule on those three platforms instead of writing one.
+
+Ask, on the Securelist EAGERBEE/PhantomNet report ("Which persistence mechanisms did the actor use,
+and do the delivered rules cover each one?"): 10 tool calls, $0.007. It named four mechanisms, said
+which delivered rules cover two of them and that two (the Irmon service, PhantomNet's WasmLoader) have
+none, and pointed out the Ntmssvc rule's step is not confirmed. 5 of its 7 quotes were found word for
+word; the 2 not found were a table row it re-joined with pipes and a paraphrase, both flagged.
