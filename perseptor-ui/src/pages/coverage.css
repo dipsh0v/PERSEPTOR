@@ -1,0 +1,39 @@
+/* Coverage: techniques grouped by tactic, with the reports and rules behind the selected one. */
+
+.cv-group th {
+  position: static;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding-top: 14px;
+}
+.cv-reports {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+  font-size: 13px;
+}
+.cv-reports a {
+  font-weight: 500;
+}
+.cv-reports ul {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.cv-reports .status {
+  white-space: normal;
+  align-items: flex-start;
+}
+.cv-reports .status svg {
+  margin-top: 2px;
+}
+.cv-reports p {
+  margin-top: 4px;
+  font-size: 12.5px;
+}

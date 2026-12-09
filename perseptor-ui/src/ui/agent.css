@@ -1,151 +1,128 @@
-/* agent mode: trace, before/after, answers */
-.agent-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+/* Agent mode: the form, the tool trace, before/after, and answers with their quotes. */
+
+.ag {
+  display: grid;
+  gap: 16px;
 }
-.agent-rule {
+.ag-rule {
   min-height: 220px;
-  font: 13px/1.55 var(--mono);
 }
-.agent-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 12px;
-}
-.agent-actions .btn {
-  margin-left: auto;
-}
-.agent-enrich {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  font-size: 13px;
-  line-height: 1.5;
-  max-width: 62ch;
-  margin-top: 10px;
-  cursor: pointer;
-}
-.agent-enrich input {
-  margin-top: 3px;
-  accent-color: var(--signal);
+.ag-enrich {
+  max-width: 70ch;
 }
 
-.agent-trace {
+.ag-trace {
   list-style: none;
   margin: 0;
-  padding: 0 18px 14px;
-  display: grid;
-  gap: 2px;
+  padding: 0;
   font-size: 13px;
+  border-top: 1px solid var(--border);
 }
-.agent-trace li {
+.ag-trace li {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) auto;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
   gap: 10px;
   align-items: baseline;
   padding: 7px 0;
-  border-top: 1px solid var(--line-2);
+  border-bottom: 1px solid var(--border);
 }
-.agent-trace li.live {
-  color: var(--muted);
+.ag-trace li.err .ag-res {
+  color: var(--warn);
 }
-.agent-trace li.err .agent-res {
-  color: var(--amber);
+.ag-trace .spinner {
+  align-self: center;
 }
-.agent-n {
-  color: var(--signal);
-  font-size: 11px;
-}
-.agent-args {
-  font-size: 11px;
+.ag-args {
+  font-size: 12px;
   overflow-wrap: anywhere;
 }
-.agent-res {
-  font-size: 11px;
+.ag-res {
+  font-size: 12.5px;
   text-align: right;
-  max-width: 36ch;
+  max-width: 40ch;
+}
+.ag-trace-fold summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.ag-trace-fold[open] summary {
+  margin-bottom: 8px;
 }
 
-.agent-result {
-  border-top: 1px solid var(--line);
-  padding: 18px;
+.ag-result {
   display: grid;
-  gap: 12px;
+  gap: 16px;
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
 }
-.agent-verdict {
-  font-size: 17px;
+.ag-result h3 {
+  margin-bottom: 8px;
+}
+.ag-verdict {
+  font-size: 14px;
+}
+.ag-verdict .status {
+  font-size: 14px;
   font-weight: 600;
-  letter-spacing: -0.01em;
 }
-.agent-compare {
+.ag-compare {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
 }
-.agent-side {
-  border: 1px solid var(--line-2);
-  padding: 12px 14px;
-}
-.agent-side .det-tags {
-  margin-top: 8px;
-}
-.agent-changes {
+.ag-changes {
   margin: 0;
   padding-left: 18px;
-  font-size: 14px;
-  line-height: 1.55;
+  display: grid;
+  gap: 4px;
+  max-width: 75ch;
 }
-.agent-result .code {
-  max-height: 420px;
-  overflow: auto;
-}
-.agent-out {
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-.agent-cost {
-  font-size: 11px;
+.ag-out {
+  margin: 4px 0 0;
+  padding-left: 18px;
 }
 
-.agent.ask {
-  display: grid;
-  gap: 14px;
-}
-.agent-turn {
-  padding: 16px 18px;
+.ag-turn {
   display: grid;
   gap: 10px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
 }
-.agent-quotes {
+.ag-answer {
+  white-space: pre-line;
+}
+.ag-quotes {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 8px;
+  gap: 6px;
   font-size: 13px;
 }
-.agent-quotes li {
-  display: flex;
+.ag-quotes li {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
   gap: 10px;
   align-items: baseline;
 }
-.agent-quotes .chip {
-  font-size: 11px;
-  padding: 3px 7px;
-  flex: none;
+.ag-quotes q {
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.ag-cost {
+  font-size: 12px;
 }
 @media (max-width: 640px) {
-  .agent-trace li {
-    grid-template-columns: 24px minmax(0, 1fr);
+  .ag-trace li {
+    grid-template-columns: 22px minmax(0, 1fr);
   }
-  .agent-res {
+  .ag-res {
     grid-column: 2;
     text-align: left;
+  }
+  .ag-quotes li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
   }
 }

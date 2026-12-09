@@ -1,113 +1,202 @@
 /**
- * Coverage: every technique seen across all briefs, by tactic, and whether a drafted rule covers it.
+ * Coverage: every technique your reports describe, by tactic, with what the delivered rules actually showed in
+ * validation. It measures what was written and checked here, not what works in your environment.
  */
 
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../store';
 import { fetchReports } from '../store/slices/reportsSlice';
-import { buildBrief, Coverage as Cov, Report, TACTICS, tacticIndex } from '../lib/brief';
+import { buildBrief, Report, TACTICS, tacticIndex } from '../lib/brief';
+import { Empty, Highlights, PageHeader, reportName, Status, StatusKind } from '../ui/kit';
+import './coverage.css';
+
+/** Best evidence for a technique, strongest first. */
+type Level = 'detects' | 'rule' | 'tactic' | 'noisy' | 'none';
+const LEVELS: Record<Level, [StatusKind, string, number]> = {
+  detects: ['ok', 'A rule detects its step', 4],
+  rule: ['info', 'Rule, step not confirmed', 3],
+  noisy: ['warn', 'Rule is noisy on clean logs', 2],
+  tactic: ['none', 'Tactic tag only', 1],
+  none: ['warn', 'No rule', 0],
+};
 
 interface Seen {
   id: string;
   name: string;
-  coverage: Cov;
-  briefs: Array<{ id: string; title: string }>;
+  tactic: number;
+  level: Level;
+  reports: Array<{ id: string; name: string; rules: Array<{ title: string; level: Level }> }>;
 }
 
-const RANK: Record<Cov, number> = { none: 0, tactic: 1, exact: 2 };
+function ruleLevel(v: any): Level {
+  if (!v || v.error) return 'rule';
+  if (v.fp?.status === 'hits') return 'noisy';
+  if (v.tp?.status === 'detects') return 'detects';
+  return 'rule';
+}
 
 const Coverage: React.FC = () => {
   const dispatch = useAppDispatch();
   const { reports, loading } = useAppSelector((s) => s.reports);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [filter, setFilter] = useState<'all' | 'gaps'>('all');
 
   useEffect(() => {
     dispatch(fetchReports());
   }, [dispatch]);
 
-  const columns = useMemo(() => {
-    const cols: Array<Map<string, Seen>> = TACTICS.map(() => new Map());
+  const techniques = useMemo(() => {
+    const m = new Map<string, Seen>();
     reports.forEach((r) => {
       const b = buildBrief(r as Report);
+      const validation: any[] = (r as any).validation || [];
+      const vOf = (t: string) => validation.find((v) => v.title === t);
       b.steps.forEach((s) => {
-        const col = cols[tacticIndex(s.tactic)];
-        if (!col) return;
-        const prev = col.get(s.techniqueId);
-        if (prev) {
-          if (RANK[s.coverage] > RANK[prev.coverage]) prev.coverage = s.coverage;
-          if (!prev.briefs.some((x) => x.id === r.id)) prev.briefs.push({ id: r.id, title: b.title });
-        } else {
-          col.set(s.techniqueId, { id: s.techniqueId, name: s.name, coverage: s.coverage, briefs: [{ id: r.id, title: b.title }] });
-        }
+        const rules = s.coverage === 'exact' ? s.rules.map((x) => ({ title: x.title, level: ruleLevel(vOf(x.title)) })) : [];
+        const level: Level = rules.length
+          ? rules.reduce<Level>((best, x) => (LEVELS[x.level][2] > LEVELS[best][2] ? x.level : best), rules[0].level)
+          : s.coverage === 'tactic'
+            ? 'tactic'
+            : 'none';
+        const key = s.techniqueId;
+        const e = m.get(key) || { id: key, name: s.name, tactic: tacticIndex(s.tactic), level, reports: [] };
+        if (LEVELS[level][2] > LEVELS[e.level][2]) e.level = level;
+        if (!e.reports.some((x) => x.id === r.id)) e.reports.push({ id: r.id, name: reportName(r), rules });
+        m.set(key, e);
       });
     });
-    return cols.map((c) => Array.from(c.values()).sort((a, b) => b.briefs.length - a.briefs.length));
+    return Array.from(m.values()).sort((a, b) => a.tactic - b.tactic || b.reports.length - a.reports.length);
   }, [reports]);
 
-  const all = columns.flat();
-  const exact = all.filter((t) => t.coverage === 'exact').length;
-  const gaps = all.filter((t) => t.coverage === 'none');
+  const count = (l: Level) => techniques.filter((t) => t.level === l).length;
+  const shown = filter === 'gaps' ? techniques.filter((t) => t.level === 'none' || t.level === 'tactic') : techniques;
+  const current = techniques.find((t) => t.id === selected) || shown[0];
+  const groups = TACTICS.map((t, i) => ({ tactic: t, rows: shown.filter((x) => x.tactic === i) }))
+    .concat([{ tactic: { slug: 'other', name: 'Other', abbr: '' }, rows: shown.filter((x) => x.tactic >= TACTICS.length) }])
+    .filter((g) => g.rows.length);
 
   return (
-    <div className="page" style={{ maxWidth: 'none' }}>
-      <div className="page-head" style={{ marginTop: 8 }}>
-        <div>
-          <h1 className="h-page">
-            Coverage <span className="serif dim">· across {reports.length} briefs</span>
-          </h1>
-          <p className="body dim page-intro">Every technique your reports describe, grouped by tactic. Green has a rule tied to it, dashed amber has nothing yet.</p>
-        </div>
-      </div>
+    <div className="page">
+      <PageHeader title="Coverage" meta={<span>{reports.length === 1 ? 'Across 1 report' : `Across ${reports.length} reports`}</span>} />
+      <p className="intro">
+        Every ATT&amp;CK technique your reports describe, and the best evidence a delivered rule has for it. This shows what was written and validated here,
+        not what works in your environment.
+      </p>
 
-      <div className="grid-cells" style={{ gridTemplateColumns: 'repeat(4, minmax(0,1fr))', marginBottom: 32 }}>
-        {[
-          [all.length, 'Techniques seen'],
-          [exact, 'Covered by a rule'],
-          [all.length - exact - gaps.length, 'Tactic-level only'],
-          [gaps.length, 'Gaps'],
-        ].map(([n, l], i) => (
-          <div key={l} style={{ padding: '22px 24px' }}>
-            <div className={`kpi-num${i === 3 && n ? ' amber' : i === 1 ? ' signal' : ''}`}>{n}</div>
-            <p className="lbl" style={{ marginTop: 10 }}>
-              {l}
-            </p>
-          </div>
-        ))}
-      </div>
+      {techniques.length > 0 && (
+        <Highlights
+          items={[
+            { label: 'Techniques', value: techniques.length },
+            { label: 'A rule detects its step', value: count('detects') },
+            { label: 'Rule, step not confirmed', value: count('rule') },
+            { label: 'Noisy on clean logs', value: count('noisy') },
+            { label: 'No rule or tactic tag only', value: count('none') + count('tactic') },
+          ]}
+        />
+      )}
 
       {loading && !reports.length ? (
-        <p className="lbl">Loading…</p>
-      ) : all.length === 0 ? (
-        <div className="panel empty">
-          No techniques yet. <Link to="/analyze" className="signal">Analyze a report</Link> to start the map.
-        </div>
+        <p className="t2" style={{ marginTop: 16 }}>
+          Loading…
+        </p>
+      ) : techniques.length === 0 ? (
+        <Empty
+          title="No techniques yet"
+          actions={
+            <Link className="btn primary" to="/analyze">
+              Analyze a report
+            </Link>
+          }
+        >
+          Techniques appear here once a report is analyzed.
+        </Empty>
       ) : (
-        <div className="cov-matrix">
-          {TACTICS.map((t, i) => (
-            <div key={t.slug} className="cov-col">
-              <div className={`cov-col-head${columns[i].length ? ' has' : ''}`}>
-                <p className="mono" style={{ fontSize: 11, color: columns[i].length ? 'var(--signal)' : 'var(--faint)' }}>
-                  {t.abbr} · {columns[i].length}
-                </p>
-                <p style={{ fontSize: 13, marginTop: 4, lineHeight: 1.25 }}>{t.name}</p>
-              </div>
-              {columns[i].map((tech) => (
-                <Link
-                  key={tech.id}
-                  to={`/brief/${tech.briefs[0].id}`}
-                  className={`cov-cell ${tech.coverage}`}
-                  title={`${tech.id} ${tech.name} · seen in ${tech.briefs.map((b) => b.title).join(', ')}`}
-                >
-                  <span className="mono">
-                    {tech.id}
-                    {tech.briefs.length > 1 ? ` · ×${tech.briefs.length}` : ''}
-                  </span>
-                  {tech.name}
-                </Link>
-              ))}
+        <>
+          <div className="seg" role="tablist" aria-label="Show" style={{ marginTop: 16 }}>
+            <button type="button" role="tab" aria-selected={filter === 'all'} onClick={() => setFilter('all')}>
+              All techniques
+            </button>
+            <button type="button" role="tab" aria-selected={filter === 'gaps'} onClick={() => setFilter('gaps')}>
+              Without a rule
+            </button>
+          </div>
+          <div className="split" style={{ marginTop: 12 }}>
+            <div className="split-list">
+              <table className="table rows">
+                <thead>
+                  <tr>
+                    <th style={{ width: 96 }}>Technique</th>
+                    <th>Name</th>
+                    <th className="hide-narrow right" style={{ width: 80 }}>
+                      Reports
+                    </th>
+                    <th style={{ width: 210 }}>Best evidence</th>
+                  </tr>
+                </thead>
+                {groups.map((g) => (
+                  <tbody key={g.tactic.slug}>
+                    <tr className="cv-group">
+                      <th colSpan={4} scope="rowgroup">
+                        {g.tactic.name} <span className="t3 num">{g.rows.length}</span>
+                      </th>
+                    </tr>
+                    {g.rows.map((t) => {
+                      const [kind, text] = LEVELS[t.level];
+                      return (
+                        <tr key={t.id} aria-selected={current?.id === t.id} onClick={() => setSelected(t.id)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && setSelected(t.id)}>
+                          <td className="mono">{t.id}</td>
+                          <td className="clip">{t.name}</td>
+                          <td className="hide-narrow num right">{t.reports.length}</td>
+                          <td>
+                            <Status kind={kind}>{text}</Status>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                ))}
+              </table>
             </div>
-          ))}
-        </div>
+            {current && (
+              <div className="split-panel">
+                <div className="kicker">
+                  <span className="mono">{current.id}</span>, {(TACTICS[current.tactic]?.name || 'Other').toLowerCase()}
+                </div>
+                <h2>{current.name}</h2>
+                <div style={{ marginTop: 10 }}>
+                  <Status kind={LEVELS[current.level][0]}>{LEVELS[current.level][1]}</Status>
+                </div>
+                <div className="panel-section">
+                  <h3>Seen in</h3>
+                  <ul className="cv-reports">
+                    {current.reports.map((r) => (
+                      <li key={r.id}>
+                        <Link to={`/reports/${r.id}`}>{r.name}</Link>
+                        {r.rules.length ? (
+                          <ul>
+                            {r.rules.map((x) => (
+                              <li key={x.title}>
+                                <Status kind={LEVELS[x.level][0]}>{x.title}</Status>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="t2">No rule tied to this technique.</p>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <p className="panel-section">
+                  <a href={`https://attack.mitre.org/techniques/${current.id.replace('.', '/')}/`} target="_blank" rel="noreferrer">
+                    {current.id} on ATT&amp;CK
+                  </a>
+                </p>
+              </div>
+            )}
+          </div>
+        </>
       )}
     </div>
   );

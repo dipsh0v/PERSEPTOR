@@ -1,27 +1,28 @@
 /**
- * Agent mode in the UI: improve a rule (Rule Lab) and ask about a report (Brief).
+ * Agent mode in the UI: improve a rule (Rule Lab) and ask about a report (the report page).
  * Both show every tool the model calls as it happens, what it cost, and anything that left the machine.
  */
 
 import React, { useEffect, useRef, useState } from 'react';
 import { useAppSelector } from '../store';
 import { AgentEvent, enrichmentServices, Outbound, runAgent, SERVICE_NAMES } from '../lib/agent';
+import { Checks, CodeBlock, fmt, Notice, Status, StatusKind } from './kit';
 import './agent.css';
 
 const TOOL_LABELS: Record<string, string> = {
-  search_sigmahq: 'Searching SigmaHQ',
-  get_sigmahq_rule: 'Reading a SigmaHQ rule',
-  logsource_fields: 'Listing the log source fields',
-  attack_technique: 'Looking up ATT&CK',
-  attack_search: 'Searching ATT&CK',
-  check_rule: 'Checking the rule',
-  validate_rule: 'Running it on clean logs and the report',
-  convert_rule: 'Converting to SIEM queries',
-  report_overview: 'Reading the attack steps',
-  search_report: 'Searching the report',
-  read_report: 'Reading the report',
-  report_rule: 'Reading a delivered rule',
-  enrich_indicator: 'Looking up outside this machine',
+  search_sigmahq: 'Searched SigmaHQ',
+  get_sigmahq_rule: 'Read a SigmaHQ rule',
+  logsource_fields: 'Listed the log source fields',
+  attack_technique: 'Looked up ATT&CK',
+  attack_search: 'Searched ATT&CK',
+  check_rule: 'Checked the rule',
+  validate_rule: 'Ran it on clean logs and the report',
+  convert_rule: 'Converted it to SIEM queries',
+  report_overview: 'Read the attack steps',
+  search_report: 'Searched the report',
+  read_report: 'Read the report',
+  report_rule: 'Read a delivered rule',
+  enrich_indicator: 'Looked up an indicator outside this machine',
 };
 
 type Step = { tool: string; args?: Record<string, unknown>; result?: string; error?: string };
@@ -59,7 +60,7 @@ function useAgentRun() {
     try {
       return await runAgent(path, body, engine, onEvent, abort.current.signal);
     } catch (err: any) {
-      if (err?.name !== 'AbortError') setError(err?.message || 'The agent failed');
+      if (err?.name !== 'AbortError') setError(err?.message || 'The agent stopped with an error.');
       return null;
     } finally {
       setRunning(false);
@@ -69,24 +70,44 @@ function useAgentRun() {
   return { steps, running, error, start, stop: () => abort.current?.abort(), connected: engine.isConnected };
 }
 
-const Trace: React.FC<{ steps: Step[]; running: boolean }> = ({ steps, running }) =>
-  steps.length || running ? (
-    <ol className="agent-trace" aria-label="What the agent did" aria-live="polite">
-      {steps.map((s, i) => (
-        <li key={i} className={s.error ? 'err' : s.result != null ? 'done' : 'live'}>
-          <span className="mono agent-n">{String(i + 1).padStart(2, '0')}</span>
-          <span>
-            {TOOL_LABELS[s.tool] || s.tool}
-            {s.args && Object.keys(s.args).length > 0 && (
-              <span className="mono dim agent-args"> {Object.values(s.args).filter((v) => typeof v === 'string' && v.length < 60).join(' · ')}</span>
-            )}
-          </span>
-          <span className="mono dim agent-res">{s.error ? `retry: ${s.error}` : s.result ?? '…'}</span>
+/** What the agent did, step by step. Open while it runs; folded once it has finished. */
+const Trace: React.FC<{ steps: Step[]; running: boolean; usage?: any }> = ({ steps, running, usage }) => {
+  if (!steps.length && !running) return null;
+  const list = (
+    <ol className="ag-trace" aria-live={running ? 'polite' : undefined}>
+      {steps.map((s, i) => {
+        const args = s.args ? Object.values(s.args).filter((v) => typeof v === 'string' && v.length < 80) : [];
+        return (
+          <li key={i} className={s.error ? 'err' : undefined}>
+            <span className="num t3">{i + 1}</span>
+            <span>
+              {TOOL_LABELS[s.tool] || s.tool}
+              {args.length > 0 && <span className="mono t2 ag-args"> {args.join(', ')}</span>}
+            </span>
+            <span className="t2 ag-res">{s.error ? `Retried: ${s.error}` : (s.result ?? (running ? '…' : ''))}</span>
+          </li>
+        );
+      })}
+      {running && (
+        <li className="t2">
+          <span className="spinner" role="img" aria-label="working" />
+          <span>Working</span>
+          <span />
         </li>
-      ))}
-      {running && <li className="live mono dim">thinking…</li>}
+      )}
     </ol>
-  ) : null;
+  );
+  if (running) return list;
+  return (
+    <details className="ag-trace-fold">
+      <summary className="num">
+        {steps.length === 1 ? '1 tool call' : `${steps.length} tool calls`}
+        {usage?.cost_usd != null ? `, ${fmt.usd(usage.cost_usd)}` : ''}
+      </summary>
+      {list}
+    </details>
+  );
+};
 
 /** Opt-in for lookups outside this machine; only shown when a service has a key. */
 const EnrichToggle: React.FC<{ value: boolean; onChange: (v: boolean) => void }> = ({ value, onChange }) => {
@@ -96,11 +117,11 @@ const EnrichToggle: React.FC<{ value: boolean; onChange: (v: boolean) => void }>
   }, []);
   if (!services.length) return null;
   return (
-    <label className="agent-enrich">
+    <label className="check-label ag-enrich">
       <input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} />
       <span>
         Allow lookups on {services.map((s) => SERVICE_NAMES[s] || s).join(', ')}.{' '}
-        <span className="dim">Indicators the agent looks up leave this machine; each one is listed after the run.</span>
+        <span className="t2">The indicators the agent looks up leave this machine; each one is listed after the run.</span>
       </span>
     </label>
   );
@@ -108,49 +129,35 @@ const EnrichToggle: React.FC<{ value: boolean; onChange: (v: boolean) => void }>
 
 const OutboundList: React.FC<{ items?: Outbound[] }> = ({ items }) =>
   items?.length ? (
-    <div className="notice agent-out">
-      Sent outside this machine:{' '}
-      {items.map((o) => (
-        <span key={o.value} className="mono">
-          {o.value} → {o.sent_to.map((s) => SERVICE_NAMES[s] || s).join(', ') || 'nothing'}{' '}
-        </span>
-      ))}
-    </div>
+    <Notice kind="warn">
+      Sent outside this machine:
+      <ul className="ag-out">
+        {items.map((o) => (
+          <li key={o.value}>
+            <span className="mono">{o.value}</span> to {o.sent_to.map((s) => SERVICE_NAMES[s] || s).join(', ') || 'nothing'}
+          </li>
+        ))}
+      </ul>
+    </Notice>
   ) : null;
 
-const Cost: React.FC<{ usage?: any; calls?: number }> = ({ usage, calls }) =>
-  usage ? (
-    <p className="mono dim agent-cost">
-      {calls ?? 0} tool calls · {usage.input_tokens?.toLocaleString('en-US')} tokens in · {usage.output_tokens?.toLocaleString('en-US')} out
-      {usage.cost_usd != null ? ` · $${usage.cost_usd.toFixed(4)}` : ''}
-    </p>
-  ) : null;
-
-const measured = (v: any) => {
-  if (!v) return [];
-  if (v.error) return [{ text: v.error, cls: 'gap' }];
-  const out: { text: string; cls: string }[] = [];
+/** The rule's checks as a list, for the before and after columns. */
+function measured(side: any): Array<{ kind: StatusKind; name: string; result?: string }> {
+  const out: Array<{ kind: StatusKind; name: string; result?: string }> = [];
+  const check = side?.check;
+  out.push(check?.ok ? { kind: 'ok', name: 'Passes the rule checks' } : { kind: 'fail', name: `${check?.errors?.length ?? 0} rule check errors`, result: (check?.errors || [])[0] });
+  const v = side?.validation || {};
+  if (v.error) return [...out, { kind: 'fail', name: 'Could not be run', result: v.error }];
   const c = v.clean_logs || {};
-  if ('hits' in c) out.push({ text: c.hits ? `${c.hits} of ${c.events} clean events` : `quiet on ${c.events} clean events`, cls: c.hits ? 'gap' : 'ok' });
+  if ('hits' in c) out.push(c.hits ? { kind: 'warn', name: `Fires on ${fmt.int(c.hits)} of ${fmt.int(c.events)} clean events` } : { kind: 'ok', name: `Quiet on ${fmt.int(c.events)} clean events` });
+  else if (c.reason) out.push({ kind: 'none', name: 'Clean logs not run', result: c.reason });
   const t = v.report_step?.status;
-  if (t && t !== 'n/a') out.push({ text: t === 'detects' ? "detects the report's step" : "step not confirmed", cls: t === 'detects' ? 'ok' : '' });
-  if (v.atomic_red_team?.firing) out.push({ text: `${v.atomic_red_team.firing} ART tests fire it`, cls: 'ok' });
+  if (t === 'detects') out.push({ kind: 'ok', name: "Detects the report's step" });
+  else if (t === 'misses') out.push({ kind: 'none', name: "Report's step not confirmed" });
+  const a = v.atomic_red_team || {};
+  if (a.firing) out.push({ kind: 'ok', name: `${a.firing} Atomic Red Team tests fire it` });
   return out;
-};
-
-const Measured: React.FC<{ label: string; side: any }> = ({ label, side }) => (
-  <div className="agent-side">
-    <p className="lbl">{label}</p>
-    <div className="det-tags">
-      <span className={`chip ${side?.check?.ok ? 'ok' : 'gap'}`}>{side?.check?.ok ? 'passes the checks' : `${side?.check?.errors?.length ?? 0} check errors`}</span>
-      {measured(side?.validation).map((m) => (
-        <span key={m.text} className={`chip ${m.cls}`}>
-          {m.text}
-        </span>
-      ))}
-    </div>
-  </div>
-);
+}
 
 // ─── improve a rule ───────────────────────────────────────────────────────
 
@@ -171,72 +178,72 @@ export const ImproveAgent: React.FC<{ initialRule?: string; reportId?: string }>
   };
 
   return (
-    <section className="panel agent">
-      <form onSubmit={submit} style={{ padding: 18 }}>
-        <div className="agent-head">
-          <h2 className="h-block" style={{ fontSize: 28 }}>
-            Improve with the agent
-          </h2>
-          {reportId && <span className="chip">tied to its report</span>}
+    <div className="ag">
+      <form onSubmit={submit} className="ag-form">
+        <div className="form-row">
+          <label htmlFor="ag-rule" className="label">
+            Sigma rule {reportId && <span className="t2">(tied to its report: the agent can read the report and test the rule on its steps)</span>}
+          </label>
+          <textarea id="ag-rule" className="textarea code ag-rule" value={rule} onChange={(e) => setRule(e.target.value)} placeholder="title: …" spellCheck={false} />
         </div>
-        <p className="body dim" style={{ margin: '6px 0 14px' }}>
-          The agent runs the rule on clean logs{reportId ? " and on the report's own step" : ''}, compares it with SigmaHQ, changes it and tests
-          again. The result is measured here, not taken on its word.
-        </p>
-        <textarea className="textarea mono agent-rule" value={rule} onChange={(e) => setRule(e.target.value)} placeholder="Paste a Sigma rule" aria-label="Sigma rule" />
-        <div className="field" style={{ marginTop: 10 }}>
-          <span className="prompt">goal</span>
-          <input value={goal} onChange={(e) => setGoal(e.target.value)} placeholder="optional: e.g. make it quieter on SCCM servers" aria-label="Goal" />
+        <div className="form-row">
+          <label htmlFor="ag-goal" className="label">
+            Goal <span className="t2">(optional)</span>
+          </label>
+          <input id="ag-goal" className="input" value={goal} onChange={(e) => setGoal(e.target.value)} placeholder="Make it quieter on SCCM servers" />
         </div>
-        <div className="agent-actions">
+        <div className="form-row">
           <EnrichToggle value={enrich} onChange={setEnrich} />
+        </div>
+        <div className="form-row actions">
           {run.running ? (
             <button type="button" className="btn" onClick={run.stop}>
-              Stop
+              Stop the agent
             </button>
           ) : (
-            <button type="submit" className="btn go" disabled={!rule.trim() || !run.connected}>
-              Run the agent →
+            <button type="submit" className="btn primary" disabled={!rule.trim() || !run.connected}>
+              Run the agent
             </button>
           )}
+          {!run.connected && <span className="t2">Connect a model on the Engine page first.</span>}
         </div>
       </form>
-      <Trace steps={run.steps} running={run.running} />
-      {run.error && (
-        <div className="notice error" role="alert" style={{ margin: 18 }}>
-          {run.error}
-        </div>
-      )}
+
+      <Trace steps={run.steps} running={run.running} usage={result?.usage} />
+      {run.error && <Notice kind="fail">{run.error}</Notice>}
+
       {result && (
-        <div className="agent-result">
-          <p className={`agent-verdict ${result.verdict?.better ? 'signal' : 'amber'}`}>
-            {result.verdict?.better ? 'Better: ' : 'Not better: '}
-            <span className="dim">{result.verdict?.reason}</span>
+        <div className="ag-result">
+          <p className="ag-verdict">
+            <Status kind={result.verdict?.better ? 'ok' : 'warn'}>{result.verdict?.better ? 'Better' : 'Not better'}</Status>
+            <span className="t2"> {result.verdict?.reason}</span>
           </p>
-          <div className="agent-compare">
-            <Measured label="Before" side={result.before} />
-            <Measured label="After" side={result.after} />
+          <div className="ag-compare">
+            <div>
+              <h3>Before</h3>
+              <Checks items={measured(result.before)} />
+            </div>
+            <div>
+              <h3>After</h3>
+              <Checks items={measured(result.after)} />
+            </div>
           </div>
-          {result.summary && <p className="body">{result.summary}</p>}
+          {result.summary && <p className="prose">{result.summary}</p>}
           {result.changes?.length > 0 && (
-            <ul className="agent-changes">
-              {result.changes.map((c: string) => (
-                <li key={c}>{c}</li>
-              ))}
-            </ul>
+            <div>
+              <h3>Changes</h3>
+              <ul className="ag-changes">
+                {result.changes.map((c: string) => (
+                  <li key={c}>{c}</li>
+                ))}
+              </ul>
+            </div>
           )}
-          <div className="agent-head" style={{ marginTop: 14 }}>
-            <p className="lbl">The new rule</p>
-            <button type="button" className="btn" onClick={() => navigator.clipboard?.writeText(result.rule_yaml)}>
-              Copy YAML
-            </button>
-          </div>
-          <pre className="code">{result.rule_yaml}</pre>
+          <CodeBlock code={result.rule_yaml} lang="yaml" label="The new rule" />
           <OutboundList items={result.outbound} />
-          <Cost usage={result.usage} calls={result.tool_calls} />
         </div>
       )}
-    </section>
+    </div>
   );
 };
 
@@ -263,56 +270,52 @@ export const AskAgent: React.FC<{ reportId: string }> = ({ reportId }) => {
   };
 
   return (
-    <div className="agent ask">
+    <div className="ag">
       {turns.map((t, i) => (
-        <article key={i} className="panel agent-turn">
-          <p className="lbl">{t.question}</p>
-          <p className="body">{t.answer}</p>
+        <article key={i} className="ag-turn">
+          <h3>{t.question}</h3>
+          <p className="prose ag-answer">{t.answer}</p>
           {t.quotes.length > 0 && (
-            <ul className="agent-quotes">
+            <ul className="ag-quotes" aria-label="Quotes from the report">
               {t.quotes.map((q) => (
                 <li key={q.text}>
-                  <span className={`chip ${q.found ? 'ok' : 'gap'}`} title={q.found ? 'Found word for word in the report' : 'Not found in the report: treat the claim with care'}>
-                    {q.found ? 'in the report' : 'not found'}
-                  </span>
-                  <q className="dim">{q.text}</q>
+                  <Status kind={q.found ? 'ok' : 'warn'} title={q.found ? 'Found word for word in the report' : 'Not found in the report: check the claim'}>
+                    {q.found ? 'In the report' : 'Not found'}
+                  </Status>
+                  <q>{q.text}</q>
                 </li>
               ))}
             </ul>
           )}
           <OutboundList items={t.outbound} />
-          <Cost usage={t.usage} calls={t.tool_calls} />
+          <p className="t3 num ag-cost">
+            {t.tool_calls ?? 0} tool calls{t.usage?.cost_usd != null ? `, ${fmt.usd(t.usage.cost_usd)}` : ''}
+          </p>
         </article>
       ))}
-      <form onSubmit={submit} className="panel" style={{ padding: 14 }}>
-        <div className="field">
-          <span className="prompt">?</span>
-          <input
-            value={question}
-            onChange={(e) => setQuestion(e.target.value)}
-            placeholder="e.g. Which steps would our rules miss on Linux hosts?"
-            aria-label="Question about this report"
-            disabled={run.running}
-          />
+      <form onSubmit={submit}>
+        <div className="combo">
+          <label htmlFor="ag-question" className="visually-hidden">
+            Question about this report
+          </label>
+          <input id="ag-question" value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Which steps would our rules miss on Linux hosts?" disabled={run.running} />
           {run.running ? (
-            <button type="button" className="btn" onClick={run.stop}>
+            <button type="button" className="btn small" onClick={run.stop}>
               Stop
             </button>
           ) : (
-            <button type="submit" className="btn go" disabled={!question.trim() || !run.connected}>
+            <button type="submit" className="btn small primary" disabled={!question.trim() || !run.connected}>
               Ask
             </button>
           )}
         </div>
-        <EnrichToggle value={enrich} onChange={setEnrich} />
-        {!run.connected && <p className="mono dim" style={{ fontSize: 12, marginTop: 10 }}>Connect a model on the Engine page to ask.</p>}
+        <div className="form-row">
+          <EnrichToggle value={enrich} onChange={setEnrich} />
+        </div>
+        {!run.connected && <p className="help">Connect a model on the Engine page to ask.</p>}
       </form>
       <Trace steps={run.steps} running={run.running} />
-      {run.error && (
-        <div className="notice error" role="alert">
-          {run.error}
-        </div>
-      )}
+      {run.error && <Notice kind="fail">{run.error}</Notice>}
     </div>
   );
 };

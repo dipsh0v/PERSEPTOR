@@ -1,16 +1,16 @@
 import React, { lazy, Suspense, useEffect } from 'react';
-import { BrowserRouter as Router, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter as Router, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { Provider } from 'react-redux';
 import { store, useAppDispatch } from './store';
 import { fetchProviders, hydrateSettings } from './store/slices/settingsSlice';
 import { fetchReports } from './store/slices/reportsSlice';
 import { loadPersistedSettings } from './store/middleware/persistMiddleware';
-import { AppShell } from './ui/components';
+import { AppShell, useApplyTheme } from './ui/kit';
 
-const Landing = lazy(() => import('./pages/Landing'));
+const About = lazy(() => import('./pages/About'));
 const Analyze = lazy(() => import('./pages/Analyze'));
-const Brief = lazy(() => import('./pages/Brief'));
-const Library = lazy(() => import('./pages/Library'));
+const Report = lazy(() => import('./pages/Report'));
+const Reports = lazy(() => import('./pages/Reports'));
 const RuleLab = lazy(() => import('./pages/RuleLab'));
 const Coverage = lazy(() => import('./pages/Coverage'));
 const Engine = lazy(() => import('./pages/Engine'));
@@ -24,8 +24,11 @@ const ScrollReset: React.FC = () => {
   return null;
 };
 
+const OldBrief: React.FC = () => <Navigate to={`/reports/${useParams().id}`} replace />;
+
 const AppContent: React.FC = () => {
   const dispatch = useAppDispatch();
+  useApplyTheme();
 
   // Hydrate settings from localStorage, then load the current model lists
   // so a stale saved model is replaced before any analysis runs.
@@ -41,24 +44,25 @@ const AppContent: React.FC = () => {
   return (
     <Router>
       <ScrollReset />
-      <Suspense fallback={<div className="lbl" style={{ padding: 32 }}>Loading…</div>}>
+      <Suspense fallback={<div className="page t2">Loading…</div>}>
         <Routes>
-          <Route path="/" element={<Landing />} />
-          <Route path="/brief/:id" element={<Brief />} />
+          <Route path="/about" element={<About />} />
           <Route element={<AppShell />}>
+            <Route path="/reports" element={<Reports />} />
+            <Route path="/reports/:id" element={<Report />} />
             <Route path="/analyze" element={<Analyze />} />
-            <Route path="/library" element={<Library />} />
             <Route path="/lab" element={<RuleLab />} />
             <Route path="/coverage" element={<Coverage />} />
             <Route path="/engine" element={<Engine />} />
           </Route>
           {/* Old addresses */}
-          <Route path="/reports" element={<Navigate to="/library" replace />} />
+          <Route path="/" element={<Navigate to="/reports" replace />} />
+          <Route path="/brief/:id" element={<OldBrief />} />
+          <Route path="/library" element={<Navigate to="/reports" replace />} />
           <Route path="/rules" element={<Navigate to="/lab" replace />} />
           <Route path="/qa" element={<Navigate to="/lab" replace />} />
           <Route path="/settings" element={<Navigate to="/engine" replace />} />
-          <Route path="/about" element={<Navigate to="/" replace />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<Navigate to="/reports" replace />} />
         </Routes>
       </Suspense>
     </Router>

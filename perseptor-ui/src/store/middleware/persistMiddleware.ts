@@ -14,7 +14,7 @@ const PERSISTED_KEYS = [
   'sessionExpiresAt',
   'aiProvider',
   'selectedModel',
-  'themeMode',
+  'theme',
   'isConnected',
 ] as const;
 
@@ -36,7 +36,7 @@ export function loadPersistedSettings(): Record<string, any> | null {
         // Session expired, clear it
         localStorage.removeItem(STORAGE_KEY);
         return {
-          themeMode: parsed.themeMode || 'dark',
+          theme: parsed.theme || 'system',
           aiProvider: parsed.aiProvider || 'openai',
           selectedModel: parsed.selectedModel || 'gpt-4.1-mini',
         };

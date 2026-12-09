@@ -34,7 +34,8 @@ export interface TokenUsage {
   request_count: number;
 }
 
-export type ThemeMode = 'dark' | 'light';
+/** 'system' follows the operating system's light or dark setting. */
+export type ThemeMode = 'system' | 'light' | 'dark';
 
 export interface SettingsState {
   // Session
@@ -61,7 +62,7 @@ export interface SettingsState {
   usageLoading: boolean;
 
   // Theme
-  themeMode: ThemeMode;
+  theme: ThemeMode;
 
   // Connection status
   isConnected: boolean;
@@ -86,7 +87,7 @@ const initialState: SettingsState = {
   tokenUsage: null,
   usageLoading: false,
 
-  themeMode: 'dark',
+  theme: 'system',
 
   isConnected: false,
 };
@@ -185,11 +186,8 @@ const settingsSlice = createSlice({
     setModel(state, action: PayloadAction<string>) {
       state.selectedModel = action.payload;
     },
-    setThemeMode(state, action: PayloadAction<ThemeMode>) {
-      state.themeMode = action.payload;
-    },
-    toggleTheme(state) {
-      state.themeMode = state.themeMode === 'dark' ? 'light' : 'dark';
+    setTheme(state, action: PayloadAction<ThemeMode>) {
+      state.theme = action.payload;
     },
     clearSessionError(state) {
       state.sessionError = null;
@@ -279,8 +277,7 @@ export const {
   setApiKey,
   setProvider,
   setModel,
-  setThemeMode,
-  toggleTheme,
+  setTheme,
   clearSessionError,
   hydrateSettings,
 } = settingsSlice.actions;

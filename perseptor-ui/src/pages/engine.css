@@ -1,0 +1,50 @@
+/* Engine: one form for the model, then spending and lookup services. */
+
+.en-form > h2 {
+  margin-bottom: 16px;
+}
+.en-key {
+  display: flex;
+  gap: 8px;
+}
+.en-key .input {
+  flex: 1;
+  min-width: 0;
+}
+.en-model-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.en-model-head .label {
+  margin-bottom: 6px;
+}
+.en-tokens {
+  margin-top: 10px;
+  font-size: 13px;
+}
+.en-tokens summary {
+  cursor: pointer;
+  color: var(--text-2);
+}
+.en-tokens dl {
+  margin: 6px 0 0;
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: start;
+  gap: 4px 24px;
+}
+.en-tokens dt {
+  color: var(--text-2);
+}
+.en-tokens dd {
+  margin: 0;
+}
+.en-lookups {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}

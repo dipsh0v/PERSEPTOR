@@ -34,7 +34,7 @@ It runs on your machine with your own OpenAI, Anthropic or Google key.
 | **Hunting rules** | Broader Sigma rules for looking back through existing logs, with the SigmaHQ hunting rules that fire on the report's steps, converted the same way |
 | **Atomic tests** | The official Atomic Red Team tests for each rule's technique, and whether they fire it |
 
-Reports are saved locally, so the Library and Coverage pages build up across runs.
+Reports are saved locally, so the Reports and Coverage pages build up across runs.
 
 ## How the SigmaHQ comparison works
 
@@ -109,12 +109,15 @@ npm start                          # http://localhost:3000, /api is proxied to :
 
 | Page | |
 |---|---|
-| **Analyze** | Paste a URL or drop a PDF; progress streams step by step |
-| **Brief** | The result: attack chain, indicators, detections with their SigmaHQ matches, queries, tests |
-| **Library** | Every analyzed report and how much of its chain your drafts cover |
-| **Rule Lab** | Describe a detection in plain words (or paste one); it is drafted, scored and saved |
-| **Coverage** | Every technique across your reports by tactic, covered or not |
-| **Engine** | Provider, model and key; model lists are fetched live from each provider |
+| **Reports** | Every analyzed report, with its rules and how many of its techniques they cover. The app opens here |
+| **Report** | One report in tabs: overview, attack steps with the report's own words, detections with their checks, SIEM queries and SigmaHQ matches, SigmaHQ picks, hunting rules, indicators, Atomic tests, and questions to the agent |
+| **New analysis** | Paste a URL or drop a PDF; the run shows as named passes |
+| **Rule Lab** | Draft a rule from plain words, or let the agent measure and improve one |
+| **Coverage** | Every technique across your reports by tactic, with the best evidence a rule has for it |
+| **Engine** | Provider, key and model; spending; which indicator-lookup services have a key |
+| **About** | What PERSEPTOR does, at `/about` |
+
+The interface follows the system's light or dark setting (switch it at the bottom of the sidebar), and Ctrl K searches pages, reports, rules and steps. Its design rules are in [perseptor-ui/DESIGN.md](perseptor-ui/DESIGN.md).
 
 ## Configuration
 
